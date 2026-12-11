@@ -54,7 +54,7 @@ $CANVAS_DATA_DIR/26FS/bana4080-001-full/lab-1-exploring-data/
 ├── submissions.md            # who submitted when, late or not, submitted links, and who is missing
 └── submissions/
     └── quinn-avery/
-        ├── submission.md     # label, plus any text entry, link, media link or discussion posts
+        ├── submission.md     # label, any text entry, link, media link or discussion posts, and comments
         └── lab1.ipynb        # submitted files, under their own names
 ```
 

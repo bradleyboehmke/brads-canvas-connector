@@ -61,6 +61,13 @@ class Post:
 
 
 @dataclass(frozen=True)
+class Comment:
+    author: str
+    posted_at: datetime | None
+    text: str
+
+
+@dataclass(frozen=True)
 class Submission:
     """One student's or group's latest attempt."""
 
@@ -73,6 +80,7 @@ class Submission:
     link: str | None = None
     media: str | None = None  # a media recording: its name, kind and link
     posts: list[Post] = field(default_factory=list)  # a graded discussion's posts
+    comments: list[Comment] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -120,7 +128,7 @@ def download_submissions(
     and who is missing. ``now`` stamps the index and sets the time zone."""
     folder = assignment_folder(root, course, assignment)
     raw = client.get_all(
-        f"/courses/{course.id}/assignments/{assignment.id}/submissions", {"include[]": ["user", "group"]}
+        f"/courses/{course.id}/assignments/{assignment.id}/submissions", {"include[]": ["user", "group", "submission_comments"]}
     )
     found = _with_folders(
         sorted(
@@ -179,7 +187,9 @@ def _one_per_submitter(raw: list[dict[str, Any]], zone: tzinfo | None, by_group:
         members = sorted((_student(r) for r in copies), key=lambda m: (m.sortable_name.lower(), m.id))
         submitter = Submitter(str(copies[0]["group"].get("name") or f"Group {group_id}"), members, group_id)
         latest = next((r for r in copies if r.get("submitted_at")), copies[0])
-        submissions.append(_parse(latest, submitter, zone))
+        group_submission = _parse(latest, submitter, zone)
+        comments = [c for r in copies for c in _comments(r, zone)]
+        submissions.append(replace(group_submission, comments=_unique_in_time_order(comments)))
     return submissions
 
 
@@ -225,7 +235,22 @@ def _parse(raw: dict[str, Any], submitter: Submitter, zone: tzinfo | None) -> Su
             Post(_time(e.get("created_at"), zone), str(e.get("message") or ""), e.get("parent_id") is not None)
             for e in raw.get("discussion_entries") or []
         ],
+        comments=_comments(raw, zone),
     )
+
+
+def _comments(raw: dict[str, Any], zone: tzinfo | None) -> list[Comment]:
+    return [
+        Comment(str(c.get("author_name") or f"User {c.get('author_id')}"), _time(c.get("created_at"), zone),
+                str(c.get("comment") or ""))
+        for c in raw.get("submission_comments") or []
+    ]
+
+
+def _unique_in_time_order(comments: list[Comment]) -> list[Comment]:
+    """A group's comments, once each: Canvas copies a comment to every member."""
+    unique = list(dict.fromkeys(comments))
+    return sorted(unique, key=lambda c: c.posted_at.timestamp() if c.posted_at else 0.0)
 
 
 def _time(text: str | None, zone: tzinfo | None) -> datetime | None:
@@ -301,6 +326,10 @@ def _label(submission: Submission) -> str:
         lines += ["", "## Discussion posts"]
         for post in submission.posts:
             lines += ["", f"### {format_time(post.posted_at)}{' (reply)' if post.is_reply else ''}", "", post.message]
+    if submission.comments:
+        lines += ["", "## Comments"]
+        for comment in submission.comments:
+            lines += ["", f"### {comment.author}, {format_time(comment.posted_at)}", "", comment.text]
     return "\n".join(lines) + "\n"
 
 

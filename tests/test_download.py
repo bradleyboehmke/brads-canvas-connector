@@ -271,3 +271,14 @@ def test_same_name_folders_do_not_depend_on_order(fake: FakeCanvas, data_dir: Pa
     download(fake, data_dir, "bana4080-002", "Lab 1")
     folders = sorted(p.name for p in (lab1(data_dir) / "submissions").iterdir())
     assert folders == ["quinn-avery-11", "quinn-avery-14"]
+
+
+def test_submission_comments_are_saved_once_per_group(grouped: FakeCanvas, data_dir: Path) -> None:
+    download(grouped, data_dir, "bana4080-002", "Team Project")
+    label = (proposal(data_dir) / "submissions" / "team-1" / "submission.md").read_text()
+    assert label.endswith(
+        "## Comments\n\n"
+        "### Brad Boehmke, Mon 2026-09-21 10:00 EDT\n\nNice scope; narrow the data question.\n\n"
+        "### Jordan Ellis, Mon 2026-09-21 11:30 EDT\n\nThanks, will do.\n"
+    )
+    assert any("submission_comments" in str(r.url) for r in grouped.requests)

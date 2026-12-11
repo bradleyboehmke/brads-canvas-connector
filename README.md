@@ -8,7 +8,7 @@ A command-line tool and Claude Code plugin for managing UC courses on Canvas.
 
 Running several UC courses on Canvas, each split into separate sections, means repeating the same clicks every Term: posting announcements to each section, downloading and grading submissions, entering rubric scores and comments one by one, and rebuilding pages and quizzes. This project replaces that with a `canvas` command and Claude Code workflows. They act on a Course or a whole Offering at once, draft rubric-based feedback for review, and push pages and quizzes from the course repos. Nothing is shown to students until it's explicitly Released, and student data stays outside every repository.
 
-This project is being built in stages from the v1 spec in [issue #1](https://github.com/bradleyboehmke/brads-canvas-connector/issues/1). Stage 1 (read-only commands with Course name resolution), Stage 2 (announcements), Stage 3 (downloading submissions) and Stage 4 (grades: Feedback files, upload, Release and CSV) are done. The Claude Code grading skill and content push come next.
+This project is being built in stages from the v1 spec in [issue #1](https://github.com/bradleyboehmke/brads-canvas-connector/issues/1). Stage 1 (read-only commands with Course name resolution), Stage 2 (announcements), Stage 3 (downloading submissions), Stage 4 (grades: Feedback files, upload, Release and CSV) and Stage 5 (pushing pages and quizzes) are done. The Claude Code grading skill comes next.
 
 ## Installation
 
@@ -109,6 +109,43 @@ Gradebooks download as CSV, one per Course (an Offering gives one per section). 
 canvas gradebook bana4080                                      # every section's gradebook.csv
 canvas upload-scores bana4080-001 "Participation" scores.csv   # add --dry-run to check first
 ```
+
+Pages and quizzes are Pushed from a Course repo, the master copy, into a Course or every Course in an Offering. Each lands as a Draft, matched to the existing item by its title (a leading `# heading`, or a Quarto `title:`), so pushing again updates it instead of making a duplicate. Markdown and Quarto keep their headings, lists, links, tables, callouts and highlighted code; Quarto code is shown, never run. Local images are copied once into a hidden `connector-images` folder in the Course's files. A Push never sets or changes due dates.
+
+```bash
+canvas push bana4080 book/module-06-overview.qmd --dry-run      # what would be created or updated where
+canvas push bana4080 book/module-06-overview.qmd                # Draft page in every section
+canvas push bana4080 book/module-06-overview.qmd --rename-from "Module 6"   # after changing its title
+canvas push bana4080 assignments/quizzes/week-06-quiz.md        # Draft Classic Quiz, with its Answer key
+canvas release bana4080 book/module-06-overview.qmd             # students see it, after you confirm
+```
+
+A push record per Course, `$CANVAS_DATA_DIR/<term>/<course>/pushed.json`, holds what was last pushed. If someone edited the item in Canvas since then, or an item with that title was never pushed from here, the Push stops and shows the differences; bring the edit into the repo, or rerun with `--force` to overwrite it. Updating a page students can already see asks for its own confirmation; a Released quiz is refused, so turn it back into a Draft in Canvas first.
+
+A quiz file is a `# ` title, a header whose `**Points:**`, `**Time limit:**` and `**Attempts:**` lines set the quiz's settings, then questions headed `**Question 1** — *Multiple Choice*` (also True/False, Multiple Select, Fill in the Blank, Numeric, Essay and Match Each). Its Answer key, never committed, lives at `instructor/answer-keys/<quiz name>-key.md` in the Course repo (or pass `--key`) and mirrors the quiz, marking each correct answer with ✅:
+
+```markdown
+**Question 2** — *Multiple Choice*
+
+- Assigns a value — confuses = with ==       <- notes after " — " are ignored
+- ✅ Compares two values
+
+**Question 4** — *Fill in the Blank*
+
+- ✅ language                                 <- one line per accepted answer
+- ✅ foreign language
+
+**Question 5** — *Numeric*
+
+- ✅ 3.5 ± 0.1
+
+**Question 6** — *Match Each*                 <- the quiz lists 1. 2. items and A. B. options
+
+- ✅ 1 → A
+- ✅ 2 → C
+```
+
+The Push refuses a quiz whose Answer key is missing or doesn't match it, listing every problem: a question missing, a different type, an option not in the quiz, no correct answer marked, a Multiple Select whose `(2 correct)` count disagrees with its ✅ marks, or question text repeated in the key that isn't in the quiz.
 
 ## Development
 

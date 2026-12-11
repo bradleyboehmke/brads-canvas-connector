@@ -25,6 +25,10 @@ class CanvasAuthError(CanvasError):
     """Canvas rejected the API token."""
 
 
+class CanvasNotFound(CanvasError):
+    """Canvas has no such resource."""
+
+
 class ConfigError(Exception):
     """The connector is not configured: an environment variable is missing."""
 
@@ -75,6 +79,10 @@ class CanvasClient:
         """PUT a JSON body and return Canvas's JSON reply."""
         return self._request("PUT", path, body=body).json()
 
+    def delete(self, path: str) -> None:
+        """DELETE a resource."""
+        self._request("DELETE", path)
+
     def graphql(self, query: str, variables: Mapping[str, Any]) -> dict[str, Any]:
         """Run a Canvas GraphQL query or mutation and return its ``data``."""
         reply = self._request("POST", self._graphql_url, body={"query": query, "variables": dict(variables)}).json()
@@ -87,6 +95,26 @@ class CanvasClient:
         """GET a file's bytes, such as a submission's attachment, following
         Canvas's redirect to where the file is stored."""
         return self._request("GET", url, follow_redirects=True).content
+
+    def send_file(self, path: str, name: str, data: bytes, content_type: str, folder_id: int) -> dict[str, Any]:
+        """Send a file into a Canvas folder, e.g. ``path="/courses/1/files"``,
+        and return the new file. Canvas hands back a storage address for the
+        bytes; the API token is never sent there."""
+        ticket = self.post(
+            path,
+            {"name": name, "size": len(data), "content_type": content_type, "parent_folder_id": folder_id, "on_duplicate": "rename"},
+        )
+        request = self._http.build_request("POST", ticket["upload_url"], data=ticket.get("upload_params", {}), files={"file": (name, data, content_type)})
+        del request.headers["Authorization"]
+        try:
+            response = self._http.send(request)
+        except httpx.HTTPError as exc:
+            raise CanvasError(f"Could not send {name} to Canvas: {exc}") from exc
+        if response.is_redirect:  # older Canvas: confirm the upload where it points
+            return dict(self._request("GET", response.headers["Location"]).json())
+        if response.is_error:
+            raise CanvasError(f"Sending {name} to Canvas failed with {response.status_code}: {_error_message(response)}")
+        return dict(response.json())
 
     def get_all(self, path: str, params: Mapping[str, Any] | None = None) -> list[Any]:
         """GET a list, following Canvas pagination to the last page."""
@@ -126,6 +154,8 @@ class CanvasClient:
                 f"Canvas rejected the API token: it is missing, expired or revoked. "
                 f"Create a new token in Canvas and update {TOKEN_VAR}."
             )
+        if response.status_code == 404:
+            raise CanvasNotFound(f"Canvas returned 404 for {url}: {_error_message(response)}")
         if response.is_error:
             raise CanvasError(f"Canvas returned {response.status_code} for {url}: {_error_message(response)}")
         return response

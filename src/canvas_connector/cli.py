@@ -15,6 +15,7 @@ import click
 from canvas_connector.announcements import Announcement, parse_post_time, recipients, release
 from canvas_connector.assignments import Assignment, Criterion, find_assignment, list_assignments
 from canvas_connector.client import CanvasClient, CanvasError, ConfigError
+from canvas_connector.content import PlannedPush, plan_push, plan_release, send_push, send_release
 from canvas_connector.courses import Course, CourseCatalog
 from canvas_connector.gradebook import download_gradebook, plan_score_upload
 from canvas_connector.grading import (
@@ -429,6 +430,124 @@ def upload_scores(
     for row in planned.skipped:
         click.echo(f"Skipped {row}: no score")
     confirm_and_send(context, found_course, found_assignment, planned.planned, dry_run)
+
+
+@cli.command()
+@click.argument("course")
+@click.argument("file", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@term_option
+@click.option("--force", is_flag=True, help="Overwrite edits made in Canvas since the last Push.")
+@click.option("--rename-from", metavar="OLD_TITLE", help="Rename the page titled OLD_TITLE instead of making a new one.")
+@click.option(
+    "--key",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="A quiz's Answer key. Default: instructor/answer-keys/<quiz name>-key.md in its Course repo.",
+)
+@click.option("--dry-run", is_flag=True, help="Show what would be created or updated in each Course, and push nothing.")
+@pass_context
+def push(
+    context: CommandContext,
+    course: str,
+    file: Path,
+    term: str | None,
+    force: bool,
+    rename_from: str | None,
+    key: Path | None,
+    dry_run: bool,
+) -> None:
+    """Push a page or quiz from a Course repo into a Course, or every Course in an Offering, as a Draft.
+
+    FILE is a markdown or Quarto file; its leading '# ' heading (or Quarto
+    title) is the item's title. A file with '**Question 1** — *Type*'
+    headings is a quiz, merged with its Answer key. An item with the same
+    title is updated. If someone edited it in Canvas since your last Push,
+    nothing is pushed until you rerun with --force. A page students can
+    already see is updated only after you confirm; a Released quiz is refused.
+    Due dates are never set or changed.
+    """
+    root = student_data_folder(os.environ)
+    planned = plan_push(context.client, context.catalog.resolve(course, term), file, root, rename_from, key)
+    blocked = [p for p in planned if p.action in ("edited", "unknown")]
+    if blocked and not force:
+        for p in blocked:
+            if p.action == "edited":
+                click.echo(f"{push_target(p)} was edited in Canvas since your last Push:")
+            else:
+                click.echo(
+                    f"{push_target(p)} already exists in Canvas and was never pushed from here. "
+                    f"Canvas (-) against the repo (+):"
+                )
+            click.echo(indent(p.differences, 2))
+        raise click.ClickException("Nothing pushed. Bring the Canvas edits into the repo, or rerun with --force to overwrite them.")
+    for p in planned:
+        if p.action == "unchanged":
+            click.echo(f"{push_target(p)} is unchanged.")
+            continue
+        if dry_run:
+            click.echo(push_outcome(p, done=False))
+            continue
+        if p.released:
+            students = recipients(context.client, [p.course])[0].students
+            if not click.confirm(
+                f"{push_target(p)} is already Released: {plural(students, 'student')} will see the change at once. Update it?"
+            ):
+                click.echo(f"Skipped {push_target(p)}.")
+                continue
+        send_push(context.client, p, root)
+        click.echo(push_outcome(p, done=True))
+    if dry_run:
+        click.echo("Dry run: nothing pushed.")
+
+
+@cli.command("release")
+@click.argument("course")
+@click.argument("file", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@term_option
+@click.option("--dry-run", is_flag=True, help="Show where it would be Released and to how many students, and Release nothing.")
+@pass_context
+def release_command(context: CommandContext, course: str, file: Path, term: str | None, dry_run: bool) -> None:
+    """Release a pushed page or quiz, so students can see it.
+
+    FILE is the page or quiz file it was pushed from; the item with its title
+    is Released in the Course, or every Course in an Offering, after one confirmation.
+    """
+    planned = plan_release(context.client, context.catalog.resolve(course, term), file)
+    for p in planned:
+        if p.released:
+            click.echo(f"'{p.content.title}' in {p.course.qualified_name} is already Released.")
+    pending = [p for p in planned if not p.released]
+    if not pending:
+        return
+    content = pending[0].content
+    students = sum(r.students for r in recipients(context.client, [p.course for p in pending]))
+    where = f"{content.noun} '{content.title}' in {', '.join(p.course.qualified_name for p in pending)}"
+    if dry_run:
+        click.echo(f"Would release {where}: {plural(students, 'student')} would see it.")
+        click.echo("Dry run: nothing released.")
+        return
+    if not click.confirm(f"Release {where}? {plural(students, 'student')} will see it"):
+        click.echo("Nothing released.")
+        return
+    for p in pending:
+        send_release(context.client, p)
+    click.echo(f"Released {where}.")
+
+
+def push_outcome(p: PlannedPush, done: bool) -> str:
+    """What a Push does to one item, e.g. "Created Draft page 'Week 6' in bana4080-001-full"."""
+    noun = p.content.noun
+    state = "Released" if p.released else "Draft"
+    if p.action == "create":
+        verb, what = ("Created" if done else "Would create"), f"Draft {noun} {push_target(p)}"
+    elif p.renaming is not None:
+        verb, what = ("Renamed" if done else "Would rename"), f"{state} {noun} '{p.renaming}' to {push_target(p)}"
+    else:
+        verb, what = ("Updated" if done else "Would update"), f"{state} {noun} {push_target(p)}"
+    return f"{verb} {what}."
+
+
+def push_target(p: PlannedPush) -> str:
+    return f"'{p.title}' in {p.course.qualified_name}"
 
 
 def confirm_and_send(

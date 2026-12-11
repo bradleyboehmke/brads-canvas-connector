@@ -79,6 +79,10 @@ class CanvasClient:
         """PUT a JSON body and return Canvas's JSON reply."""
         return self._request("PUT", path, body=body).json()
 
+    def delete(self, path: str) -> None:
+        """DELETE a resource."""
+        self._request("DELETE", path)
+
     def graphql(self, query: str, variables: Mapping[str, Any]) -> dict[str, Any]:
         """Run a Canvas GraphQL query or mutation and return its ``data``."""
         reply = self._request("POST", self._graphql_url, body={"query": query, "variables": dict(variables)}).json()

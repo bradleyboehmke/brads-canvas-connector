@@ -371,3 +371,52 @@ def test_push_stops_when_a_local_image_is_missing(fake: FakeCanvas, repo: Path, 
     assert result.exit_code != 0
     assert "images/missing.png" in result.output
     assert writes(fake) == []
+
+
+def test_release_publishes_a_pushed_page_in_every_course_after_one_confirmation(
+    fake: FakeCanvas, repo: Path, data_dir: Path
+) -> None:
+    first, second = FakePages(fake, 101), FakePages(fake, 102)
+    page = write(repo / "book" / "week-6.md", "# Week 6\n\nText.\n")
+    run(fake, data_dir, "push", "bana4080", str(page))
+    fake.requests.clear()
+
+    dry = run(fake, data_dir, "release", "bana4080", str(page), "--dry-run")
+    declined = run(fake, data_dir, "release", "bana4080", str(page), answer="n\n")
+
+    assert dry.exit_code == 0 and declined.exit_code == 0, declined.output
+    assert "Dry run: nothing released." in dry.output
+    assert "Release page 'Week 6' in bana4080-001-full, bana4080-002-full? 80 students will see it" in declined.output
+    assert writes(fake) == []
+
+    accepted = run(fake, data_dir, "release", "bana4080", str(page), answer="y\n")
+
+    assert accepted.exit_code == 0, accepted.output
+    assert writes(fake) == [
+        ("PUT", "/courses/101/pages/week-6", {"wiki_page": {"published": True}}),
+        ("PUT", "/courses/102/pages/week-6", {"wiki_page": {"published": True}}),
+    ]
+    assert first.pages["week-6"]["published"] and second.pages["week-6"]["published"]
+    assert "Released page 'Week 6' in bana4080-001-full, bana4080-002-full." in accepted.output
+
+
+def test_release_skips_courses_where_the_page_is_already_released(fake: FakeCanvas, repo: Path, data_dir: Path) -> None:
+    FakePages(fake, 101).add("Week 6", "<p>Text.</p>", published=True)
+    page = write(repo / "book" / "week-6.md", "# Week 6\n\nText.\n")
+
+    result = run(fake, data_dir, "release", "bana4080-001", str(page))
+
+    assert result.exit_code == 0, result.output
+    assert "'Week 6' in bana4080-001-full is already Released." in result.output
+    assert writes(fake) == []
+
+
+def test_release_refuses_an_item_that_was_never_pushed(fake: FakeCanvas, repo: Path, data_dir: Path) -> None:
+    FakePages(fake, 101)
+    page = write(repo / "book" / "week-6.md", "# Week 6\n\nText.\n")
+
+    result = run(fake, data_dir, "release", "bana4080-001", str(page), answer="y\n")
+
+    assert result.exit_code != 0
+    assert "bana4080-001-full has no page titled 'Week 6'. Push it first." in result.output
+    assert writes(fake) == []

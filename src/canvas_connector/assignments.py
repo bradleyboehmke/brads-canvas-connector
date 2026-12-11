@@ -40,6 +40,7 @@ class Assignment:
     published: bool
     rubric: list[Criterion]
     post_manually: bool = False  # new grades stay Drafts until Released
+    quiz_id: int | None = None  # set when the assignment is a quiz
 
     @property
     def graded_as_group(self) -> bool:
@@ -92,6 +93,7 @@ def _parse(raw: dict[str, Any]) -> Assignment:
         published=bool(raw.get("published", False)),
         rubric=[_criterion(c) for c in raw.get("rubric") or []],
         post_manually=bool(raw.get("post_manually", False)),
+        quiz_id=int(raw["quiz_id"]) if raw.get("quiz_id") is not None else None,
     )
 
 

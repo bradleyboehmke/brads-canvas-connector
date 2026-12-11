@@ -282,3 +282,55 @@ def test_submission_comments_are_saved_once_per_group(grouped: FakeCanvas, data_
         "### Jordan Ellis, Mon 2026-09-21 11:30 EDT\n\nThanks, will do.\n"
     )
     assert any("submission_comments" in str(r.url) for r in grouped.requests)
+
+
+QUIZ = {"id": 5005, "name": "Final Project Quiz", "points_possible": 100, "due_at": None,
+        "submission_types": ["online_quiz"], "published": True, "quiz_id": 6001}
+
+
+def quiz_answer(question_id: int, *file_ids: int) -> dict[str, object]:
+    return {"question_id": question_id, "correct": "undefined", "points": 0, "attachment_ids": [str(i) for i in file_ids]}
+
+
+@pytest.fixture
+def quiz(fake: FakeCanvas) -> FakeCanvas:
+    avery, jordan, riley = saved("submissions_5001")
+    first_try = {"attempt": 1, "submission_data": [quiz_answer(62, 8009)]}
+    fake.routes |= {
+        "/courses/102/assignments": [*saved("assignments"), QUIZ],
+        "/courses/102/quizzes/6001/questions": [
+            {"id": 60, "question_type": "multiple_choice_question"},
+            {"id": 61, "question_type": "file_upload_question"},
+            {"id": 62, "question_type": "file_upload_question"},
+        ],
+        "/courses/102/assignments/5005/submissions": [
+            {**avery, "attachments": [], "attempt": 2, "submission_history": [
+                first_try,
+                {"attempt": 2, "submission_data": [
+                    {"question_id": 60, "correct": True, "points": 1, "text": "b"},
+                    quiz_answer(61, 8001),
+                    quiz_answer(62, 8002),
+                ]},
+            ]},
+            {**jordan, "attachments": [], "submission_history": [{"attempt": 1, "submission_data": [quiz_answer(61)]}]},
+            {**riley, "submission_history": []},
+        ],
+        "/files/8001": {"id": 8001, "display_name": "final.ipynb", "url": "https://canvas.example.edu/files/8001/download"},
+        "/files/8002": {"id": 8002, "display_name": "predictions.csv", "url": "https://canvas.example.edu/files/8002/download"},
+        "/files/8001/download": file_body(b'{"cells": [1]}'),
+        "/files/8002/download": file_body(b"id,pred\n1,0.4\n"),
+    }
+    return fake
+
+
+def test_files_uploaded_as_quiz_answers_are_saved_under_their_question_number(quiz: FakeCanvas, data_dir: Path) -> None:
+    result = download(quiz, data_dir, "bana4080-002", "Final Project Quiz")
+    assert result.exit_code == 0, result.output
+    avery = data_dir / "26FS" / "bana4080-002-full" / "final-project-quiz" / "submissions" / "quinn-avery"
+    assert (avery / "question-2-final.ipynb").read_bytes() == b'{"cells": [1]}'
+    assert (avery / "question-3-predictions.csv").read_bytes() == b"id,pred\n1,0.4\n"
+    assert "- question-3-predictions.csv" in (avery / "submission.md").read_text()
+    assert "/files/8009" not in quiz.paths()  # an earlier attempt's upload
+    jordan = avery.parent / "ellis-jordan"
+    assert [p.name for p in jordan.iterdir()] == ["submission.md"]
+    assert quiz.writes() == []

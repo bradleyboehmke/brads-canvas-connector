@@ -83,12 +83,12 @@ Say what the spread means.
 Solid first lab.
 ```
 
-`canvas upload` checks every Feedback file against the rubric (each criterion present once, points in range, the score equal to their sum) and uploads nothing if any file has a problem, listing them all. Grades go up hidden: the assignment is set to post grades manually, so students see nothing until you Release. Running it again only sends what changed, and a change to a grade students can already see asks for its own confirmation. A `grading-summary.md` or any other file outside `feedback/` is never uploaded.
+`canvas upload` checks every Feedback file against the rubric (each criterion present once, points in range, the score equal to their sum) and uploads nothing if any file has a problem, listing them all. Grades go up as Drafts: the assignment is set to post grades manually, so students see nothing, comments included, until you Release. Running it again only sends what changed, and a change to a grade students can already see asks for its own confirmation. An edited Overall Feedback goes up as a new comment and the earlier one stays; the preview says so, and you can delete the old one in SpeedGrader before you Release. A `grading-summary.md` or any other file outside `feedback/` is never uploaded.
 
 ```bash
 canvas feedback bana4080-001 "Lab 1"           # blank Feedback files; never replaces an existing one
 canvas upload bana4080-001 "Lab 1" --dry-run    # each score and comment, uploads nothing
-canvas upload bana4080-001 "Lab 1"              # hidden Draft grades, after you confirm
+canvas upload bana4080-001 "Lab 1"              # Draft grades, after you confirm
 canvas release-grades bana4080-001 "Lab 1"      # every student sees their grade, after you confirm
 ```
 
@@ -103,7 +103,7 @@ $CANVAS_DATA_DIR/26FS/bana4080-001-full/
         └── quinn-avery.md        # one Feedback file per student or group
 ```
 
-Gradebooks download as CSV, one per Course (an Offering gives one per section). Scores from outside Canvas upload from a CSV with `login_id` and `score` columns; a row that matches no student stops the whole upload, and the grades stay hidden until Released:
+Gradebooks download as CSV, one per Course (an Offering gives one per section). Scores from outside Canvas upload from a CSV with `login_id` and `score` columns; a row that matches no student stops the whole upload, and the grades stay Drafts until Released:
 
 ```bash
 canvas gradebook bana4080                                      # every section's gradebook.csv

@@ -116,7 +116,7 @@ def sent(fake: FakeCanvas) -> list[tuple[str, str, Any]]:
     return [(r.method, r.url.path.removeprefix("/api/v1"), json.loads(r.content)) for r in fake.writes()]
 
 
-def test_upload_scores_matches_students_by_login_id_and_keeps_grades_hidden(
+def test_upload_scores_matches_students_by_login_id_and_uploads_draft_grades(
     fake: FakeCanvas, data_dir: Path, tmp_path: Path
 ) -> None:
     path = scores_csv(tmp_path, "login_id,score,notes\nquinnav,9,\nELLISJR,7.5,late\n")

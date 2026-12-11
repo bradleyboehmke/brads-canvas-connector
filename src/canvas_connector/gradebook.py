@@ -1,5 +1,5 @@
 """Grade files: a Course's gradebook as CSV, and one assignment's scores
-uploaded from a CSV as hidden Draft grades.
+uploaded from a CSV as Draft grades.
 
 Gradebooks are Student data, so they are saved in the Student data folder as
 ``<term>/<course>/gradebook.csv``. A scores CSV matches each row to a student
@@ -15,7 +15,15 @@ from pathlib import Path
 from canvas_connector.assignments import Assignment, list_assignments
 from canvas_connector.client import CanvasClient
 from canvas_connector.courses import Course
-from canvas_connector.grading import GradeProblems, Grade, PlannedGrade, current_submissions, plan_grade
+from canvas_connector.grading import (
+    Grade,
+    GradeProblems,
+    PlannedGrade,
+    current_submissions,
+    format_score,
+    plan_grade,
+    score_problem,
+)
 from canvas_connector.roster import list_students
 from canvas_connector.submissions import course_folder
 
@@ -32,7 +40,7 @@ def download_gradebook(client: CanvasClient, course: Course, root: Path) -> Path
         if raw.get("excused"):
             value = "EX"
         elif raw.get("score") is not None:
-            value = f"{float(raw['score']):g}"
+            value = format_score(float(raw["score"]))
         else:
             value = ""
         scores[int(raw["user_id"]), int(raw["assignment_id"])] = value
@@ -68,13 +76,13 @@ def plan_score_upload(client: CanvasClient, course: Course, assignment: Assignme
         columns = {c.strip().lower(): c for c in reader.fieldnames or []}
         if LOGIN not in columns or SCORE not in columns:
             raise ValueError(f"{path.name} needs {LOGIN} and {SCORE} columns; it has: {', '.join(columns) or 'none'}")
-        lines = [(n, (r[columns[LOGIN]] or "").strip(), (r[columns[SCORE]] or "").strip()) for n, r in enumerate(reader, start=2)]
+        entries = [(n, (r[columns[LOGIN]] or "").strip(), (r[columns[SCORE]] or "").strip()) for n, r in enumerate(reader, start=2)]
     by_login = {s.login_id.lower(): s for s in list_students(client, course) if s.login_id}
     problems: list[str] = []
     skipped: list[str] = []
     seen: dict[str, int] = {}
     grades: list[Grade] = []
-    for row, login, text in lines:
+    for row, login, text in entries:
         student = by_login.get(login.lower())
         if student is None:
             problems.append(f"row {row}: {LOGIN} '{login}' matches no student in {course.short_name}")
@@ -91,10 +99,10 @@ def plan_score_upload(client: CanvasClient, course: Course, assignment: Assignme
         except ValueError:
             problems.append(f"row {row}: score '{text}' is not a number")
             continue
-        if assignment.points_possible is not None and not 0 <= score <= assignment.points_possible:
-            problems.append(f"row {row}: score {score:g} is outside 0-{assignment.points_possible:g}")
+        if out_of_range := score_problem(score, assignment):
+            problems.append(f"row {row}: {out_of_range}")
             continue
-        grades.append(Grade(name=student.sortable_name, user_id=student.id, students=1, score=score))
+        grades.append(Grade(name=student.sortable_name, user_id=student.id, student_count=1, score=score))
     if problems:
         raise GradeProblems(problems, f"in {path.name}")
     current = current_submissions(client, course, assignment)

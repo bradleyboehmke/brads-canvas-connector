@@ -19,8 +19,9 @@ from canvas_connector.courses import Course, CourseCatalog
 from canvas_connector.gradebook import download_gradebook, plan_score_upload
 from canvas_connector.grading import (
     PlannedGrade,
-    hidden_grade_count,
-    keep_grades_hidden,
+    draft_grade_count,
+    format_score,
+    keep_grades_as_drafts,
     plan_feedback_upload,
     release_grades,
     send_grade,
@@ -352,10 +353,10 @@ def feedback(context: CommandContext, course: str, assignment: str, term: str | 
 @click.option("--dry-run", is_flag=True, help="Show each score and comment, and upload nothing.")
 @pass_context
 def upload(context: CommandContext, course: str, assignment: str, term: str | None, dry_run: bool) -> None:
-    """Upload an assignment's Feedback files as hidden Draft grades.
+    """Upload an assignment's Feedback files as Draft grades.
 
     Every Feedback file is checked against the rubric first; any problem stops
-    the whole upload. Grades stay hidden until you Release them with
+    the whole upload. Students see nothing until you Release the grades with
     `canvas release-grades`.
     """
     root = student_data_folder(os.environ)
@@ -369,27 +370,27 @@ def upload(context: CommandContext, course: str, assignment: str, term: str | No
 @click.argument("course")
 @click.argument("assignment")
 @term_option
-@click.option("--dry-run", is_flag=True, help="Show how many students would see their grade, and release nothing.")
+@click.option("--dry-run", is_flag=True, help="Show how many students would see their grade, and Release nothing.")
 @pass_context
 def release_grades_command(
     context: CommandContext, course: str, assignment: str, term: str | None, dry_run: bool
 ) -> None:
-    """Release an assignment's hidden grades, so every student sees theirs at once."""
+    """Release an assignment's Draft grades, so every student sees theirs at once."""
     found_course = context.catalog.resolve_one(course, term)
     found_assignment = find_assignment(context.client, found_course, assignment)
-    hidden = hidden_grade_count(context.client, found_course, found_assignment)
+    drafts = draft_grade_count(context.client, found_course, found_assignment)
     where = f"{found_assignment.name} in {found_course.qualified_name}"
-    if not hidden:
-        click.echo(f"No hidden grades to Release for {where}.")
+    if not drafts:
+        click.echo(f"No Draft grades to Release for {where}.")
         return
     if dry_run:
-        click.echo(f"Dry run: releasing {where}, {plural(hidden, 'student')} would see their grade. Nothing released.")
+        click.echo(f"Dry run: releasing {where}, {plural(drafts, 'student')} would see their grade. Nothing released.")
         return
-    if not click.confirm(f"Release grades for {where}? {plural(hidden, 'student')} will see their grade"):
+    if not click.confirm(f"Release grades for {where}? {plural(drafts, 'student')} will see their grade"):
         click.echo("Nothing released.")
         return
     release_grades(context.client, found_assignment)
-    click.echo(f"Released grades for {where} to {plural(hidden, 'student')}.")
+    click.echo(f"Released grades for {where} to {plural(drafts, 'student')}.")
 
 
 @cli.command()
@@ -417,34 +418,33 @@ def gradebook(context: CommandContext, course: str, term: str | None) -> None:
 def upload_scores(
     context: CommandContext, course: str, assignment: str, scores: Path, term: str | None, dry_run: bool
 ) -> None:
-    """Upload one assignment's scores from a CSV as hidden Draft grades.
+    """Upload one assignment's scores from a CSV as Draft grades.
 
     SCORES is a CSV with login_id and score columns. Any row that matches no
-    student stops the whole upload. Grades stay hidden until you Release them.
+    student stops the whole upload. Students see nothing until you Release the grades.
     """
     found_course = context.catalog.resolve_one(course, term)
     found_assignment = find_assignment(context.client, found_course, assignment)
-    upload = plan_score_upload(context.client, found_course, found_assignment, scores)
-    for row in upload.skipped:
+    planned = plan_score_upload(context.client, found_course, found_assignment, scores)
+    for row in planned.skipped:
         click.echo(f"Skipped {row}: no score")
-    confirm_and_send(context, found_course, found_assignment, upload.planned, dry_run)
+    confirm_and_send(context, found_course, found_assignment, planned.planned, dry_run)
 
 
 def confirm_and_send(
     context: CommandContext, course: Course, assignment: Assignment, planned: list[PlannedGrade], dry_run: bool
 ) -> None:
-    """Show the grades, then send them as hidden Drafts once confirmed. A
+    """Show the grades, then send them as Drafts once confirmed. A
     change to a grade students can already see is confirmed one by one."""
     points = format_points(assignment.points_possible)
     click.echo(f"Grades for {assignment.name} in {course.qualified_name}:")
     for p in planned:
-        click.echo(f"  {p.grade.name}: {p.grade.score:g} / {points} ({grade_status(p)})")
+        click.echo(f"  {p.grade.name}: {format_score(p.grade.score)} / {points} ({grade_status(p)})")
         if dry_run:
-            for cid, (earned, comments) in p.grade.rubric.items():
-                criterion = next(c for c in assignment.rubric if c.id == cid)
-                click.echo(f"    {criterion.description}: {earned:g} / {criterion.points:g}")
-                if comments:
-                    click.echo(indent(comments, 6))
+            for c in p.grade.rubric:
+                click.echo(f"    {c.criterion.description}: {format_score(c.points)} / {format_score(c.criterion.points)}")
+                if c.comments:
+                    click.echo(indent(c.comments, 6))
             if p.adds_comment:
                 click.echo("    Comment:")
                 click.echo(indent(p.grade.comment, 6))
@@ -456,10 +456,10 @@ def confirm_and_send(
     if dry_run:
         click.echo("Dry run: nothing uploaded.")
         return
-    students = sum(p.grade.students for p in drafts)
+    students = sum(p.grade.student_count for p in drafts)
     if drafts and not click.confirm(
         f"Upload {plural(len(drafts), 'Draft grade')} to {course.qualified_name} "
-        f"({plural(students, 'student')})? They stay hidden until you Release them."
+        f"({plural(students, 'student')})? Students see nothing until you Release them."
     ):
         click.echo("Nothing uploaded.")
         return
@@ -467,18 +467,19 @@ def confirm_and_send(
         p
         for p in regrades
         if click.confirm(
-            f"{p.grade.name}'s grade is already Released. Change it from {format_points(p.old_score)} "
-            f"to {p.grade.score:g} ({plural(p.grade.students, 'student')} can see it)?"
+            f"{p.grade.name}'s grade in {course.qualified_name} is already Released. Change it from "
+            f"{format_points(p.old_score)} to {format_score(p.grade.score)} "
+            f"({plural(p.grade.student_count, 'student')} can see it)?"
         )
     ]
     if not drafts and not approved:
         click.echo("Nothing uploaded.")
         return
-    keep_grades_hidden(context.client, assignment)
+    keep_grades_as_drafts(context.client, assignment)
     for p in [*drafts, *approved]:
         send_grade(context.client, course, assignment, p)
     click.echo(
-        f"Uploaded {plural(len(drafts), 'Draft grade')} (hidden from students) "
+        f"Uploaded {plural(len(drafts), 'Draft grade')} "
         f"and {plural(len(approved), 'change')} to Released grades."
     )
     if drafts:
@@ -489,8 +490,12 @@ def grade_status(p: PlannedGrade) -> str:
     if not p.changed:
         return "unchanged"
     if p.released:
-        return f"Released, was {format_points(p.old_score)}"
-    return "new" if p.old_score is None else f"Draft, was {format_points(p.old_score)}"
+        status = f"Released, was {format_points(p.old_score)}"
+    else:
+        status = "new" if p.old_score is None else f"Draft, was {format_points(p.old_score)}"
+    if p.adds_comment and p.earlier_comments:
+        status += f"; adds a new comment, {plural(p.earlier_comments, 'earlier comment')} stay"
+    return status
 
 
 # --- output helpers --------------------------------------------------------

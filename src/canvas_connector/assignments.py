@@ -39,7 +39,7 @@ class Assignment:
     graded_individually: bool
     published: bool
     rubric: list[Criterion]
-    post_manually: bool = False  # grades stay hidden until posted (Released)
+    post_manually: bool = False  # new grades stay Drafts until Released
 
     @property
     def graded_as_group(self) -> bool:

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from canvas_connector.assignments import Assignment, Criterion
-from canvas_connector.client import CanvasClient, CanvasError
+from canvas_connector.client import CanvasClient, CanvasError, error_messages
 from canvas_connector.courses import Course
 from canvas_connector.submissions import Submitter, assignment_folder, list_submissions
 
@@ -115,14 +115,14 @@ def read_feedback_file(path: Path, assignment: Assignment) -> tuple[FeedbackFile
     if header.get("assignment", "").strip() != assignment.name:
         problems.append(f"{path.name}: is for '{header.get('assignment', '')}', not '{assignment.name}'")
     score = _number(header.get("score", ""), "score", problems, path.name)
-    if score is not None and assignment.points_possible is not None and not 0 <= score <= assignment.points_possible:
-        problems.append(f"{path.name}: score {score:g} is outside 0-{assignment.points_possible:g}")
+    if score is not None and (out_of_range := score_problem(score, assignment)):
+        problems.append(f"{path.name}: {out_of_range}")
     who = [k for k in ("canvas_user_id", "canvas_group_id") if header.get(k, "").strip()]
     if len(who) != 1:
         problems.append(f"{path.name}: needs one of canvas_user_id or canvas_group_id in its header")
         canvas_id = None
     else:
-        canvas_id = _whole_number(header[who[0]], who[0], problems, path.name)
+        canvas_id = _canvas_id(header[who[0]], who[0], problems, path.name)
     criteria, comment = _sections(body, assignment, problems, path.name)
     if score is not None and assignment.has_rubric and len(criteria) == len(assignment.rubric):
         total = sum(c.points for c in criteria)
@@ -158,16 +158,16 @@ def _sections(
     overall: list[str] | None = None
     for heading, content in _split_sections(body):
         points = _POINTS_HEADING.match(heading)
-        if points:
+        if heading.lower() == OVERALL.lower():
+            overall = [content] if content else []
+        elif overall is not None:
+            overall.append(f"{heading}\n\n{content}" if content else heading)
+        elif points:
             grade = _criterion_grade(points, content, assignment, problems, file)
             if grade is not None:
                 if grade.criterion.id in graded:
                     problems.append(f"{file}: has two sections for '{grade.criterion.description}'")
                 graded[grade.criterion.id] = grade
-        elif heading.lower() == OVERALL.lower():
-            overall = [content] if content else []
-        elif overall is not None:
-            overall.append(f"{heading}\n\n{content}" if content else heading)
         else:
             problems.append(f"{file}: section '{heading}' has no (earned/possible) points and comes before {OVERALL}")
     for criterion in assignment.rubric:
@@ -235,7 +235,7 @@ def _number(text: str, what: str, problems: list[str], file: str) -> float | Non
         return None
 
 
-def _whole_number(text: str, what: str, problems: list[str], file: str) -> int | None:
+def _canvas_id(text: str, what: str, problems: list[str], file: str) -> int | None:
     try:
         return int(text.strip())
     except ValueError:
@@ -252,9 +252,9 @@ class Grade:
 
     name: str
     user_id: int  # whose submission to grade; on a group assignment, any member's
-    students: int  # how many students the grade reaches
+    student_count: int  # how many students the grade reaches
     score: float
-    rubric: dict[str, tuple[float, str]] = field(default_factory=dict)  # criterion id: points, comments
+    rubric: list[CriterionGrade] = field(default_factory=list)
     comment: str = ""
     group_comment: bool = False
 
@@ -268,6 +268,7 @@ class PlannedGrade:
     released: bool  # students can already see the grade in Canvas
     changed: bool
     adds_comment: bool
+    earlier_comments: int  # comments already on the submission, which a new comment doesn't replace
 
     @property
     def is_regrade(self) -> bool:
@@ -337,9 +338,9 @@ def _feedback_grades(
             Grade(
                 name=f.name,
                 user_id=users[0],
-                students=len(users),
+                student_count=len(users),
                 score=f.score,
-                rubric={c.criterion.id: (c.points, c.comments) for c in f.criteria},
+                rubric=f.criteria,
                 comment=f.comment,
                 group_comment=f.for_group,
             )
@@ -352,22 +353,36 @@ def plan_grade(grade: Grade, raw: dict[str, Any]) -> PlannedGrade:
     old_score = raw.get("score")
     old_rubric = raw.get("rubric_assessment") or {}
     rubric_changed = any(
-        _float(old_rubric.get(cid, {}).get("points")) != points
-        or str(old_rubric.get(cid, {}).get("comments") or "").strip() != comments.strip()
-        for cid, (points, comments) in grade.rubric.items()
+        _score_or_none(old_rubric.get(c.criterion.id, {}).get("points")) != c.points
+        or str(old_rubric.get(c.criterion.id, {}).get("comments") or "").strip() != c.comments.strip()
+        for c in grade.rubric
     )
-    posted = {str(c.get("comment") or "").strip() for c in raw.get("submission_comments") or []}
-    adds_comment = bool(grade.comment.strip()) and grade.comment.strip() not in posted
+    earlier = {str(c.get("comment") or "").strip() for c in raw.get("submission_comments") or []}
+    adds_comment = bool(grade.comment.strip()) and grade.comment.strip() not in earlier
     return PlannedGrade(
         grade=grade,
-        old_score=_float(old_score),
+        old_score=_score_or_none(old_score),
         released=raw.get("posted_at") is not None and old_score is not None,
-        changed=_float(old_score) != grade.score or rubric_changed or adds_comment,
+        changed=_score_or_none(old_score) != grade.score or rubric_changed or adds_comment,
         adds_comment=adds_comment,
+        earlier_comments=len(earlier),
     )
 
 
-def _float(value: Any) -> float | None:
+def score_problem(score: float, assignment: Assignment) -> str | None:
+    """Why a score can't be given for the assignment, if it can't."""
+    possible = assignment.points_possible
+    if possible is not None and not 0 <= score <= possible:
+        return f"score {format_score(score)} is outside 0-{format_score(possible)}"
+    return None
+
+
+def format_score(score: float) -> str:
+    """A score as written, with no float noise or rounding: 17.5, 9, 17.33333."""
+    return f"{score:.6f}".rstrip("0").rstrip(".")
+
+
+def _score_or_none(value: Any) -> float | None:
     return float(value) if value is not None else None
 
 
@@ -390,15 +405,15 @@ mutation PostGrades($assignmentId: ID!) {
 """
 
 
-def keep_grades_hidden(client: CanvasClient, assignment: Assignment) -> None:
-    """Make the assignment post grades manually, so grades sent to it stay
-    Drafts until Released."""
+def keep_grades_as_drafts(client: CanvasClient, assignment: Assignment) -> None:
+    """Set the assignment's grades to wait for a Release, so grades sent to it
+    stay Drafts (Canvas's manual post policy)."""
     if not assignment.post_manually:
         _mutate(client, "setAssignmentPostPolicy", _SET_POST_POLICY, assignment.id, postManually=True)
 
 
-def hidden_grade_count(client: CanvasClient, course: Course, assignment: Assignment) -> int:
-    """How many students have a grade they can't see yet: what a Release shows them."""
+def draft_grade_count(client: CanvasClient, course: Course, assignment: Assignment) -> int:
+    """How many students have a Draft grade: what a Release shows them."""
     return sum(
         1
         for r in current_submissions(client, course, assignment).values()
@@ -407,17 +422,15 @@ def hidden_grade_count(client: CanvasClient, course: Course, assignment: Assignm
 
 
 def release_grades(client: CanvasClient, assignment: Assignment) -> None:
-    """Post every graded submission's grade, so students see them."""
+    """Release every Draft grade on the assignment, so students see them."""
     _mutate(client, "postAssignmentGrades", _POST_GRADES, assignment.id)
 
 
 def send_grade(client: CanvasClient, course: Course, assignment: Assignment, planned: PlannedGrade) -> None:
     grade = planned.grade
-    body: dict[str, Any] = {"submission": {"posted_grade": f"{grade.score:g}"}}
+    body: dict[str, Any] = {"submission": {"posted_grade": format_score(grade.score)}}
     if grade.rubric:
-        body["rubric_assessment"] = {
-            cid: {"points": points, "comments": comments} for cid, (points, comments) in grade.rubric.items()
-        }
+        body["rubric_assessment"] = {c.criterion.id: {"points": c.points, "comments": c.comments} for c in grade.rubric}
     if planned.adds_comment:
         comment: dict[str, Any] = {"text_comment": grade.comment}
         if grade.group_comment:
@@ -430,4 +443,4 @@ def _mutate(client: CanvasClient, name: str, query: str, assignment_id: int, **v
     data = client.graphql(query, {"assignmentId": str(assignment_id), **variables})
     errors = (data.get(name) or {}).get("errors")
     if errors:
-        raise CanvasError(f"Canvas refused {name}: " + "; ".join(str(e.get("message", e)) for e in errors))
+        raise CanvasError(f"Canvas refused {name}: {error_messages(errors)}")

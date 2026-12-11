@@ -161,11 +161,11 @@ def test_upload_dry_run_shows_each_score_and_comment_and_sends_nothing(grading: 
     assert grading.writes() == []
 
 
-def test_upload_sends_hidden_draft_grades_with_rubric_scores_and_comments(grading: FakeCanvas, data_dir: Path) -> None:
+def test_upload_sends_draft_grades_with_rubric_scores_and_comments(grading: FakeCanvas, data_dir: Path) -> None:
     write_feedback(data_dir, "quinn-avery.md", AVERY)
     result = run(grading, data_dir, "upload", "bana4080-002", "Lab 1", answer="y\n")
     assert result.exit_code == 0, result.output
-    assert "hidden" in result.stdout
+    assert "Students see nothing until you Release them" in result.stdout
     policy, grade = sent(grading)
     assert policy[1] == "/api/graphql"
     assert "setAssignmentPostPolicy" in policy[2]["query"]
@@ -342,7 +342,7 @@ def test_changing_a_released_grade_shows_old_and_new_and_needs_its_own_confirmat
     grading.routes["/courses/102/assignments/5001/submissions"] = graded(15, True, AVERY_IN_CANVAS, [AVERY_COMMENT])
     write_feedback(data_dir, "quinn-avery.md", AVERY)
     declined = run(grading, data_dir, "upload", "bana4080-002", "Lab 1", answer="n\n")
-    assert "Quinn, Avery's grade is already Released. Change it from 15 to 17.5" in declined.stdout
+    assert "Quinn, Avery's grade in bana4080-002-full is already Released. Change it from 15 to 17.5" in declined.stdout
     assert grading.writes() == []
     accepted = run(grading, data_dir, "upload", "bana4080-002", "Lab 1", answer="y\n")
     assert accepted.exit_code == 0, accepted.output
@@ -364,7 +364,7 @@ def test_an_assignment_that_already_hides_grades_is_left_as_it_is(grading: FakeC
 
 
 @pytest.fixture
-def hidden_grades(grading: FakeCanvas) -> FakeCanvas:
+def draft_grades(grading: FakeCanvas) -> FakeCanvas:
     subs = graded(17.5, False, AVERY_IN_CANVAS, [AVERY_COMMENT])
     subs[1] = {**subs[1], "score": 12.0, "posted_at": None}
     grading.routes["/courses/102/assignments/5001/submissions"] = subs
@@ -372,34 +372,58 @@ def hidden_grades(grading: FakeCanvas) -> FakeCanvas:
 
 
 def test_release_grades_names_the_course_and_how_many_students_will_see_them(
-    hidden_grades: FakeCanvas, data_dir: Path
+    draft_grades: FakeCanvas, data_dir: Path
 ) -> None:
-    result = run(hidden_grades, data_dir, "release-grades", "bana4080-002", "Lab 1", answer="y\n")
+    result = run(draft_grades, data_dir, "release-grades", "bana4080-002", "Lab 1", answer="y\n")
     assert result.exit_code == 0, result.output
     assert "Release grades for Lab 1: Exploring Data in bana4080-002-full? 2 students will see their grade" in result.stdout
-    (_, path, body), = sent(hidden_grades)
+    (_, path, body), = sent(draft_grades)
     assert path == "/api/graphql"
     assert "postAssignmentGrades" in body["query"]
     assert body["variables"] == {"assignmentId": "5001"}
     assert "Released" in result.stdout
 
 
-def test_declining_release_sends_nothing(hidden_grades: FakeCanvas, data_dir: Path) -> None:
-    result = run(hidden_grades, data_dir, "release-grades", "bana4080-002", "Lab 1", answer="n\n")
+def test_declining_release_sends_nothing(draft_grades: FakeCanvas, data_dir: Path) -> None:
+    result = run(draft_grades, data_dir, "release-grades", "bana4080-002", "Lab 1", answer="n\n")
     assert result.exit_code == 0, result.output
-    assert hidden_grades.writes() == []
+    assert draft_grades.writes() == []
     assert "Nothing released." in result.stdout
 
 
-def test_release_dry_run_sends_nothing(hidden_grades: FakeCanvas, data_dir: Path) -> None:
-    result = run(hidden_grades, data_dir, "release-grades", "bana4080-002", "Lab 1", "--dry-run")
+def test_release_dry_run_sends_nothing(draft_grades: FakeCanvas, data_dir: Path) -> None:
+    result = run(draft_grades, data_dir, "release-grades", "bana4080-002", "Lab 1", "--dry-run")
     assert result.exit_code == 0, result.output
     assert "2 students would see their grade" in result.stdout
-    assert hidden_grades.writes() == []
+    assert draft_grades.writes() == []
 
 
-def test_release_with_no_hidden_grades_does_nothing(grading: FakeCanvas, data_dir: Path) -> None:
+def test_release_with_no_draft_grades_does_nothing(grading: FakeCanvas, data_dir: Path) -> None:
     result = run(grading, data_dir, "release-grades", "bana4080-002", "Lab 1", answer="y\n")
     assert result.exit_code == 0, result.output
-    assert "No hidden grades to Release" in result.stdout
+    assert "No Draft grades to Release" in result.stdout
     assert grading.writes() == []
+
+
+def test_sections_after_overall_feedback_are_comment_even_with_a_fraction(grading: FakeCanvas, data_dir: Path) -> None:
+    write_feedback(data_dir, "quinn-avery.md", AVERY.replace("## What Comes Next", "## Next steps (1/2)"))
+    result = run(grading, data_dir, "upload", "bana4080-002", "Lab 1", "--dry-run")
+    assert result.exit_code == 0, result.output
+    assert "Next steps (1/2)" in result.stdout
+
+
+def test_a_score_is_sent_exactly_as_written(grading: FakeCanvas, data_dir: Path) -> None:
+    precise = AVERY.replace("score: 17.5", "score: 17.33333").replace("(7.5/10)", "(7.33333/10)")
+    write_feedback(data_dir, "quinn-avery.md", precise)
+    result = run(grading, data_dir, "upload", "bana4080-002", "Lab 1", answer="y\n")
+    assert result.exit_code == 0, result.output
+    (_, _, body), = [s for s in sent(grading) if s[0] == "PUT"]
+    assert body["submission"] == {"posted_grade": "17.33333"}
+
+
+def test_an_edited_overall_comment_is_flagged_as_a_second_comment(grading: FakeCanvas, data_dir: Path) -> None:
+    grading.routes["/courses/102/assignments/5001/submissions"] = graded(17.5, False, AVERY_IN_CANVAS, ["An older comment."])
+    write_feedback(data_dir, "quinn-avery.md", AVERY)
+    result = run(grading, data_dir, "upload", "bana4080-002", "Lab 1", "--dry-run")
+    assert result.exit_code == 0, result.output
+    assert "adds a new comment, 1 earlier comment stay" in result.stdout

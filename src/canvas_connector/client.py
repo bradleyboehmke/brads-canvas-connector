@@ -79,7 +79,7 @@ class CanvasClient:
         """Run a Canvas GraphQL query or mutation and return its ``data``."""
         reply = self._request("POST", self._graphql_url, body={"query": query, "variables": dict(variables)}).json()
         if reply.get("errors"):
-            raise CanvasError(f"Canvas refused the request: {_messages(reply['errors'])}")
+            raise CanvasError(f"Canvas refused the request: {error_messages(reply['errors'])}")
         data: dict[str, Any] = reply.get("data") or {}
         return data
 
@@ -143,7 +143,7 @@ def _error_message(response: httpx.Response) -> str:
     if isinstance(body, dict):
         errors = body.get("errors")
         if isinstance(errors, list) and errors:
-            return _messages(errors)
+            return error_messages(errors)
         if isinstance(errors, dict):
             return str(errors)
         if "message" in body:
@@ -151,5 +151,5 @@ def _error_message(response: httpx.Response) -> str:
     return response.text.strip()
 
 
-def _messages(errors: list[Any]) -> str:
+def error_messages(errors: list[Any]) -> str:
     return "; ".join(str(e.get("message", e)) if isinstance(e, dict) else str(e) for e in errors)

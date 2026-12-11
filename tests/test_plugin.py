@@ -68,3 +68,10 @@ def test_the_voice_skill_loads_on_its_own_whenever_claude_writes_for_students() 
 @pytest.mark.parametrize("skill", SKILLS, ids=lambda p: p.parent.name)
 def test_a_skill_never_writes_the_em_dash_it_tells_claude_to_remove(skill: Path) -> None:
     assert "—" not in skill.read_text()
+
+
+@pytest.mark.parametrize("skill", SKILLS, ids=lambda p: p.parent.name)
+def test_every_skill_also_loads_in_sessions_started_in_this_repo(skill: Path) -> None:
+    linked = ROOT / ".claude" / "skills" / skill.parent.name
+    assert linked.is_symlink(), f"{linked} should link to {skill.parent}"
+    assert linked.resolve() == skill.parent.resolve()

@@ -148,16 +148,45 @@ def list_submissions(
 ) -> list[Submission]:
     """Each student's or group's latest submission, submitted or not, in name
     order, each with its folder name under ``submissions/``."""
-    raw = client.get_all(
-        f"/courses/{course.id}/assignments/{assignment.id}/submissions",
-        {"include[]": ["user", "group", "submission_comments"]},
-    )
+    include = ["user", "group", "submission_comments"]
+    if assignment.quiz_id is not None:
+        include.append("submission_history")
+    raw = client.get_all(f"/courses/{course.id}/assignments/{assignment.id}/submissions", {"include[]": include})
+    if assignment.quiz_id is not None:
+        raw = _with_quiz_uploads(client, course, assignment.quiz_id, raw)
     return _with_folders(
         sorted(
             _one_per_submitter(raw, zone, by_group=assignment.graded_as_group),
             key=lambda s: (s.submitter.name.lower(), s.submitter.canvas_id),
         )
     )
+
+
+def _with_quiz_uploads(
+    client: CanvasClient, course: Course, quiz_id: int, raw: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Each quiz submission with the files its latest attempt uploaded as
+    answers added to its attachments, named for their question's number:
+    Canvas keeps those files on the attempt, not on the submission."""
+    questions = client.get_all(f"/courses/{course.id}/quizzes/{quiz_id}/questions")
+    number = {int(q["id"]): n for n, q in enumerate(questions, start=1)}
+    with_uploads: list[dict[str, Any]] = []
+    for r in raw:
+        uploads: list[dict[str, Any]] = []
+        for answer in _latest_attempt(r).get("submission_data") or []:
+            for file_id in answer.get("attachment_ids") or []:
+                file = client.get(f"/files/{file_id}")
+                name = str(file.get("display_name") or file.get("filename") or "")
+                question = number.get(int(answer["question_id"]), answer["question_id"])
+                uploads.append({**file, "display_name": f"question-{question}-{name}"})
+        with_uploads.append({**r, "attachments": [*(r.get("attachments") or []), *uploads]})
+    return with_uploads
+
+
+def _latest_attempt(raw: dict[str, Any]) -> dict[str, Any]:
+    history: list[dict[str, Any]] = raw.get("submission_history") or []
+    current = [h for h in history if h.get("attempt") == raw.get("attempt")]
+    return (current or history or [{}])[-1]
 
 
 def _index(result: SavedSubmissions, course: Course, assignment: Assignment, now: datetime) -> str:

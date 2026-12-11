@@ -250,6 +250,24 @@ def test_students_with_the_same_name_get_separate_folders(fake: FakeCanvas, data
     fake.routes["/courses/102/assignments/5001/submissions"] = [avery, other_avery, nameless]
     download(fake, data_dir, "bana4080-002", "Lab 1")
     submissions = lab1(data_dir) / "submissions"
-    assert sorted(p.name for p in submissions.iterdir()) == ["quinn-avery", "quinn-avery-14", "student-15"]
-    assert (submissions / "quinn-avery" / "lab1.ipynb").exists()
+    assert sorted(p.name for p in submissions.iterdir()) == ["quinn-avery-11", "quinn-avery-14", "student-15"]
+    assert (submissions / "quinn-avery-11" / "lab1.ipynb").exists()
     assert "Canvas user id: 14" in (submissions / "quinn-avery-14" / "submission.md").read_text()
+
+
+def test_a_group_assignment_graded_per_student_keeps_each_students_work(grouped: FakeCanvas, data_dir: Path) -> None:
+    assignments = saved("assignments")
+    assignments[1]["grade_group_students_individually"] = True
+    grouped.routes["/courses/102/assignments"] = assignments
+    download(grouped, data_dir, "bana4080-002", "Team Project")
+    folders = sorted(p.name for p in (proposal(data_dir) / "submissions").iterdir())
+    assert folders == ["ellis-jordan", "quinn-avery"]
+
+
+def test_same_name_folders_do_not_depend_on_order(fake: FakeCanvas, data_dir: Path) -> None:
+    avery, _jordan, _riley = saved("submissions_5001")
+    other_avery = {**avery, "id": 9004, "user_id": 14, "user": {**avery["user"], "id": 14}, "attachments": []}
+    fake.routes["/courses/102/assignments/5001/submissions"] = [other_avery, avery]
+    download(fake, data_dir, "bana4080-002", "Lab 1")
+    folders = sorted(p.name for p in (lab1(data_dir) / "submissions").iterdir())
+    assert folders == ["quinn-avery-11", "quinn-avery-14"]

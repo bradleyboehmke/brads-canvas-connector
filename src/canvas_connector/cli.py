@@ -308,9 +308,9 @@ def download(context: CommandContext, course: str, assignment: str, term: str | 
     """
     root = student_data_folder(os.environ)
     found_course = context.catalog.resolve_one(course, term)
-    found = find_assignment(context.client, found_course, assignment)
-    result = download_submissions(context.client, found_course, found, root, context.now)
-    click.echo(f"Saved {plural(len(result.saved), 'submission')} for {found.name} to {result.folder}")
+    found_assignment = find_assignment(context.client, found_course, assignment)
+    result = download_submissions(context.client, found_course, found_assignment, root, context.now)
+    click.echo(f"Saved {plural(len(result.saved), 'submission')} for {found_assignment.name} to {result.folder}")
     if result.missing:
         click.echo(f"Missing ({len(result.missing)}): {'; '.join(s.submitter.name for s in result.missing)}")
 

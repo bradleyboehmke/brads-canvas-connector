@@ -2,7 +2,7 @@
 Student data folder, laid out as Term / Course / assignment.
 
 Each student (or group, on a group assignment) gets a folder under
-``submissions/`` holding the files they uploaded and a ``submission.md``
+``submissions/`` holding the files they submitted and a ``submission.md``
 labeling who submitted what, when.
 """
 
@@ -76,7 +76,7 @@ class Submission:
 
 
 @dataclass(frozen=True)
-class Download:
+class SavedSubmissions:
     folder: Path
     saved: list[Submission]
     missing: list[Submission]
@@ -115,7 +115,7 @@ def assignment_folder(root: Path, course: Course, assignment: Assignment) -> Pat
 
 def download_submissions(
     client: CanvasClient, course: Course, assignment: Assignment, root: Path, now: datetime
-) -> Download:
+) -> SavedSubmissions:
     """Save each student's latest submission and an index of who submitted
     and who is missing. ``now`` stamps the index and sets the time zone."""
     folder = assignment_folder(root, course, assignment)
@@ -124,11 +124,11 @@ def download_submissions(
     )
     found = _with_folders(
         sorted(
-            _one_per_submitter(raw, now.tzinfo, by_group=assignment.group_set_id is not None),
+            _one_per_submitter(raw, now.tzinfo, by_group=assignment.graded_as_group),
             key=lambda s: (s.submitter.name.lower(), s.submitter.canvas_id),
         )
     )
-    result = Download(
+    result = SavedSubmissions(
         folder,
         saved=[s for s in found if s.submitted_at is not None],
         missing=[s for s in found if s.submitted_at is None],
@@ -139,7 +139,7 @@ def download_submissions(
     return result
 
 
-def _index(result: Download, course: Course, assignment: Assignment, now: datetime) -> str:
+def _index(result: SavedSubmissions, course: Course, assignment: Assignment, now: datetime) -> str:
     lines = [
         f"# {assignment.name} in {course.qualified_name}",
         "",
@@ -167,35 +167,36 @@ def _index(result: Download, course: Course, assignment: Assignment, now: dateti
 def _one_per_submitter(raw: list[dict[str, Any]], zone: tzinfo | None, by_group: bool) -> list[Submission]:
     """Each student's submission, or on a group assignment one per group:
     Canvas gives every member a copy of the group's submission."""
-    singles: list[Submission] = []
+    submissions: list[Submission] = []
     groups: dict[int, list[dict[str, Any]]] = {}
     for r in raw:
         group = r.get("group") or {}
         if by_group and group.get("id") is not None:
             groups.setdefault(int(group["id"]), []).append(r)
         else:
-            singles.append(_parse(r, Submitter(_student(r).sortable_name, [_student(r)]), zone))
+            submissions.append(_parse(r, Submitter(_student(r).sortable_name, [_student(r)]), zone))
     for group_id, copies in groups.items():
         members = sorted((_student(r) for r in copies), key=lambda m: (m.sortable_name.lower(), m.id))
         submitter = Submitter(str(copies[0]["group"].get("name") or f"Group {group_id}"), members, group_id)
         latest = next((r for r in copies if r.get("submitted_at")), copies[0])
-        singles.append(_parse(latest, submitter, zone))
-    return singles
+        submissions.append(_parse(latest, submitter, zone))
+    return submissions
 
 
 def _with_folders(found: list[Submission]) -> list[Submission]:
-    """Give each submitter a distinct folder named after them, adding their
-    Canvas id when the name is taken or has no usable letters."""
-    taken: set[str] = set()
+    """Give each submitter a folder named after them. A name shared by several
+    submitters, or with no usable letters, gets their Canvas id added, so a
+    folder's owner never depends on the order Canvas lists them in."""
+    names = [slug(s.submitter.name) for s in found]
     named: list[Submission] = []
-    for s in found:
-        folder = slug(s.submitter.name)
+    for s, name in zip(found, names):
         kind = "student" if s.submitter.group_id is None else "group"
-        if not folder:
+        if not name:
             folder = f"{kind}-{s.submitter.canvas_id}"
-        elif folder in taken:
-            folder = f"{folder}-{s.submitter.canvas_id}"
-        taken.add(folder)
+        elif names.count(name) > 1:
+            folder = f"{name}-{s.submitter.canvas_id}"
+        else:
+            folder = name
         named.append(replace(s, submitter=replace(s.submitter, folder=folder)))
     return named
 

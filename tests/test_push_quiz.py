@@ -377,3 +377,39 @@ def test_release_publishes_a_pushed_quiz_without_needing_its_answer_key(fake: Fa
     assert "Release quiz 'Week 1 Reading Quiz' in bana4080-001-full? 42 students will see it" in result.output
     assert writes(fake) == [("PUT", "/courses/101/quizzes/6001", {"quiz": {"published": True}})]
     assert quizzes.quizzes[6001]["published"] is True
+
+
+def test_a_quiz_push_refuses_a_key_whose_question_text_or_answers_are_written_wrong(
+    fake: FakeCanvas, repo: Path, data_dir: Path
+) -> None:
+    FakeQuizzes(fake, 101)
+    key = (
+        KEY.replace("**Question 3** — *Multiple Select* (2 correct)", "**Question 3** — *Multiple Select* (3 correct)")
+        .replace("**Question 4** — *Fill in the Blank*\n\n", "**Question 4** — *Fill in the Blank*\n\nWhat is `7 // 2`?\n\n")
+        .replace("- ✅ language\n- ✅ foreign language", "- ✅ language (also: foreign language)")
+    )
+    quiz = quiz_files(repo, key)
+
+    result = run(fake, data_dir, "push", "bana4080-001", str(quiz))
+
+    assert result.exit_code != 0
+    assert writes(fake) == []
+    assert "Question 3: the Answer key says 3 correct but marks 2" in result.output
+    assert "Question 4: the Answer key's question text isn't in the quiz's question" in result.output
+    assert "Question 4: put each accepted answer on its own ✅ line, not '(also: …)'" in result.output
+
+
+def test_a_local_image_in_a_quiz_option_points_at_its_copy_in_canvas(fake: FakeCanvas, repo: Path, data_dir: Path) -> None:
+    FakeQuizzes(fake, 101)
+    fake.routes["POST /courses/101/folders"] = {"id": 77}
+    fake.routes["POST /courses/101/files"] = {"upload_url": "https://uploads.example.com/files/abc", "upload_params": {}}
+    fake.routes["POST /files/abc"] = lambda request: httpx.Response(201, json={"id": 555})
+    write(repo / "assignments" / "quizzes" / "images" / "bars.png", "PNG bytes")
+    quiz = quiz_files(repo, KEY.replace("- Defines a variable", "- ![bars](images/bars.png)"))
+    write(quiz, QUIZ.replace("- Defines a variable", "- ![bars](images/bars.png)"))
+
+    result = run(fake, data_dir, "push", "bana4080-001", str(quiz))
+
+    assert result.exit_code == 0, result.output
+    choice = sent_questions(fake)[1]
+    assert choice["answers"][2]["answer_html"] == '<img src="/courses/101/files/555/preview" alt="bars" />'

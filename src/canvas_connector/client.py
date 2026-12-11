@@ -96,8 +96,8 @@ class CanvasClient:
         Canvas's redirect to where the file is stored."""
         return self._request("GET", url, follow_redirects=True).content
 
-    def upload_file(self, path: str, name: str, data: bytes, content_type: str, folder_id: int) -> dict[str, Any]:
-        """Upload a file into a Canvas folder, e.g. ``path="/courses/1/files"``,
+    def send_file(self, path: str, name: str, data: bytes, content_type: str, folder_id: int) -> dict[str, Any]:
+        """Send a file into a Canvas folder, e.g. ``path="/courses/1/files"``,
         and return the new file. Canvas hands back a storage address for the
         bytes; the API token is never sent there."""
         ticket = self.post(
@@ -109,11 +109,11 @@ class CanvasClient:
         try:
             response = self._http.send(request)
         except httpx.HTTPError as exc:
-            raise CanvasError(f"Could not upload {name}: {exc}") from exc
+            raise CanvasError(f"Could not send {name} to Canvas: {exc}") from exc
         if response.is_redirect:  # older Canvas: confirm the upload where it points
             return dict(self._request("GET", response.headers["Location"]).json())
         if response.is_error:
-            raise CanvasError(f"Uploading {name} failed with {response.status_code}: {_error_message(response)}")
+            raise CanvasError(f"Sending {name} to Canvas failed with {response.status_code}: {_error_message(response)}")
         return dict(response.json())
 
     def get_all(self, path: str, params: Mapping[str, Any] | None = None) -> list[Any]:

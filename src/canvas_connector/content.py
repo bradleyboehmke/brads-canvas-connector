@@ -17,12 +17,12 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 from canvas_connector.client import CanvasClient, CanvasNotFound
 from canvas_connector.courses import Course
 from canvas_connector.markup import ImageSource, local_images, read_source, to_html
-from canvas_connector.quizzes import Quiz, answer_key_path, is_quiz, read_quiz
+from canvas_connector.quizzes import Quiz, answer_key_path, is_quiz, quiz_summary, read_quiz
 from canvas_connector.submissions import course_folder
 
 
@@ -31,7 +31,7 @@ class Pushed:
     """What the last Push sent, and the Canvas copy it left behind."""
 
     sent: str  # fingerprint of what the connector sent
-    canvas: str  # the item as Canvas stored it
+    canvas_copy: str  # the item as Canvas stored it
 
 
 class PushRecord:
@@ -40,7 +40,7 @@ class PushRecord:
     def __init__(self, path: Path, items: dict[str, Pushed], images: dict[str, str]) -> None:
         self.path = path
         self.items = items
-        self.images = images  # an uploaded image's fingerprint -> where it lives in Canvas
+        self.images = images  # a sent image's fingerprint -> where it lives in Canvas
 
     @classmethod
     def load(cls, root: Path, course: Course) -> PushRecord:
@@ -52,7 +52,7 @@ class PushRecord:
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        items = {key: {"sent": p.sent, "canvas": p.canvas} for key, p in self.items.items()}
+        items = {key: {"sent": p.sent, "canvas_copy": p.canvas_copy} for key, p in self.items.items()}
         self.path.write_text(json.dumps({"items": items, "images": self.images}, indent=2) + "\n", encoding="utf-8")
 
 
@@ -68,6 +68,7 @@ class Content(ABC):
     kind of item is found, read and written in Canvas."""
 
     noun: ClassVar[str]
+    updates_when_released: ClassVar[bool]  # whether a Push may change an item students can see, once confirmed
     title: str
     images: dict[str, LocalImage]  # each local image, as written in the file
 
@@ -85,7 +86,7 @@ class Content(ABC):
         """The Course's item with this title, if any."""
 
     @abstractmethod
-    def canvas_text(self, client: CanvasClient, course: Course, item: dict[str, Any]) -> str:
+    def canvas_copy(self, client: CanvasClient, course: Course, item: dict[str, Any]) -> str:
         """The item as Canvas holds it, comparable with what the last Push left."""
 
     @abstractmethod
@@ -106,6 +107,7 @@ class Content(ABC):
 @dataclass(frozen=True)
 class Page(Content):
     noun: ClassVar[str] = "page"
+    updates_when_released: ClassVar[bool] = True
     markdown: str = ""
 
     def _text(self, image_source: ImageSource) -> str:
@@ -115,7 +117,7 @@ class Page(Content):
         found = _one_titled(client.get_all(f"/courses/{course.id}/pages", {"search_term": title}), title, "pages", course)
         return None if found is None else dict(client.get(f"/courses/{course.id}/pages/{found['url']}"))
 
-    def canvas_text(self, client: CanvasClient, course: Course, item: dict[str, Any]) -> str:
+    def canvas_copy(self, client: CanvasClient, course: Course, item: dict[str, Any]) -> str:
         return str(item.get("body") or "")
 
     def create(self, client: CanvasClient, course: Course, image_source: ImageSource) -> dict[str, Any]:
@@ -137,6 +139,7 @@ class Page(Content):
 @dataclass(frozen=True)
 class QuizContent(Content):
     noun: ClassVar[str] = "quiz"
+    updates_when_released: ClassVar[bool] = False  # changing a quiz students can take breaks their attempts
     quiz: Quiz | None = None
 
     @property
@@ -148,14 +151,14 @@ class QuizContent(Content):
         return self._quiz.settings(image_source), [q.payload(image_source) for q in self._quiz.questions]
 
     def _text(self, image_source: ImageSource) -> str:
-        return _quiz_summary(*self._payload(image_source))
+        return quiz_summary(*self._payload(image_source))
 
     def find(self, client: CanvasClient, course: Course, title: str) -> dict[str, Any] | None:
         return _one_titled(client.get_all(f"/courses/{course.id}/quizzes", {"search_term": title}), title, "quizzes", course)
 
-    def canvas_text(self, client: CanvasClient, course: Course, item: dict[str, Any]) -> str:
+    def canvas_copy(self, client: CanvasClient, course: Course, item: dict[str, Any]) -> str:
         path = f"/courses/{course.id}/quizzes/{item['id']}"
-        return _quiz_summary(client.get(path), client.get_all(f"{path}/questions"))
+        return quiz_summary(client.get(path), client.get_all(f"{path}/questions"))
 
     def create(self, client: CanvasClient, course: Course, image_source: ImageSource) -> dict[str, Any]:
         settings, questions = self._payload(image_source)
@@ -201,6 +204,11 @@ def read_content(path: Path, key: Path | None = None) -> Content:
     return QuizContent(quiz.title, _images(path, text), quiz)
 
 
+PushAction = Literal["create", "update", "unchanged", "edited", "unknown"]
+"""What a Push does to one item: edited means changed in Canvas since the last
+Push; unknown means an item with that title was never pushed from here."""
+
+
 @dataclass(frozen=True)
 class PlannedPush:
     """What a Push will do in one Course."""
@@ -208,7 +216,7 @@ class PlannedPush:
     course: Course
     content: Content
     existing: dict[str, Any] | None  # the Course's item with the same title
-    canvas: str | None  # that item as Canvas holds it
+    canvas_copy: str | None  # that item as Canvas holds it
     last: Pushed | None  # what the last Push left there
     renaming: str | None = None  # the existing item's old title, when it is being renamed
 
@@ -221,13 +229,12 @@ class PlannedPush:
         return bool(self.existing and self.existing.get("published"))
 
     @property
-    def action(self) -> str:
-        """create, update, unchanged, edited (in Canvas since the last Push) or unknown (never pushed from here)."""
+    def action(self) -> PushAction:
         if self.existing is None:
             return "create"
         if self.last is None:
             return "unknown"
-        if self.canvas != self.last.canvas:
+        if self.canvas_copy != self.last.canvas_copy:
             return "edited"
         if self.renaming is None and self.last.sent == fingerprint(self.content.text()):
             return "unchanged"
@@ -236,8 +243,8 @@ class PlannedPush:
     @property
     def differences(self) -> str:
         """For an edited item, what changed in Canvas; for an unknown one, Canvas against the repo."""
-        canvas = self.canvas or ""
-        before, after = (self.last.canvas, canvas) if self.last else (canvas, self.content.text())
+        canvas = self.canvas_copy or ""
+        before, after = (self.last.canvas_copy, canvas) if self.last else (canvas, self.content.text())
         return "\n".join(difflib.unified_diff(_lines(before), _lines(after), "before", "after", lineterm=""))
 
 
@@ -267,13 +274,13 @@ def plan_push(
                 raise LookupError(f"{course.qualified_name} has no {content.noun} titled '{rename_from}' to rename.")
             if old is not None:
                 existing, renaming = old, rename_from
-        canvas = content.canvas_text(client, course, existing) if existing else None
+        canvas_copy = content.canvas_copy(client, course, existing) if existing else None
         last = PushRecord.load(root, course).items.get(content.key(existing)) if existing else None
-        plan = PlannedPush(course, content, existing, canvas, last, renaming)
-        if isinstance(content, QuizContent) and plan.released and plan.action != "unchanged":
+        plan = PlannedPush(course, content, existing, canvas_copy, last, renaming)
+        if plan.released and plan.action != "unchanged" and not content.updates_when_released:
             raise ValueError(
                 f"'{plan.title}' in {course.qualified_name} is a Released quiz, so nothing was pushed. "
-                f"Unpublish it in Canvas first; changing a quiz students can take breaks their attempts."
+                f"Turn it back into a Draft in Canvas first; changing a quiz students can take breaks their attempts."
             )
         planned.append(plan)
     return planned
@@ -283,12 +290,12 @@ def send_push(client: CanvasClient, planned: PlannedPush, root: Path) -> None:
     """Create or update the item as the plan says, and record what was sent."""
     course, content = planned.course, planned.content
     record = PushRecord.load(root, course)
-    image_source = _upload_images(client, course, content, record)
+    image_source = _send_images(client, course, content, record)
     if planned.existing is None:
         item = content.create(client, course, image_source)
     else:
         item = content.update(client, course, planned.existing, image_source)
-    record.items[content.key(item)] = Pushed(fingerprint(content.text()), content.canvas_text(client, course, item))
+    record.items[content.key(item)] = Pushed(fingerprint(content.text()), content.canvas_copy(client, course, item))
     record.save()
 
 
@@ -342,8 +349,8 @@ def _images(path: Path, markdown: str) -> dict[str, LocalImage]:
     return images
 
 
-def _upload_images(client: CanvasClient, course: Course, content: Content, record: PushRecord) -> ImageSource:
-    """Upload each local image Canvas doesn't have yet into a hidden folder in
+def _send_images(client: CanvasClient, course: Course, content: Content, record: PushRecord) -> ImageSource:
+    """Copy each local image Canvas doesn't have yet into a hidden folder in
     the Course's files, and say where each one lives."""
     folder_id: int | None = None
     for image in content.images.values():
@@ -352,10 +359,10 @@ def _upload_images(client: CanvasClient, course: Course, content: Content, recor
         if folder_id is None:
             folder_id = _image_folder(client, course)
         content_type = mimetypes.guess_type(image.path.name)[0] or "application/octet-stream"
-        uploaded = client.upload_file(
+        sent = client.send_file(
             f"/courses/{course.id}/files", image.path.name, image.path.read_bytes(), content_type, folder_id
         )
-        record.images[image.fingerprint] = f"/courses/{course.id}/files/{uploaded['id']}/preview"
+        record.images[image.fingerprint] = f"/courses/{course.id}/files/{sent['id']}/preview"
         record.save()
     return lambda src: record.images[content.images[src].fingerprint]
 
@@ -383,53 +390,6 @@ def _one_titled(items: list[Any], title: str, nouns: str, course: Course) -> dic
     if len(matches) > 1:
         raise LookupError(f"{course.qualified_name} has {len(matches)} {nouns} titled '{title}'. Delete or rename the extras in Canvas.")
     return matches[0] if matches else None
-
-
-_QUIZ_SETTINGS = ("title", "description", "quiz_type", "time_limit", "allowed_attempts", "scoring_policy")
-_ANSWER_FIELDS = {
-    "text": ("answer_text", "text"),
-    "html": ("answer_html", "html"),
-    "weight": ("answer_weight", "weight"),
-    "left": ("answer_match_left", "left"),
-    "right": ("answer_match_right", "right"),
-    "exact": ("answer_exact", "exact"),
-    "margin": ("answer_error_margin", "margin"),
-}
-
-
-def _quiz_summary(settings: dict[str, Any], questions: list[dict[str, Any]]) -> str:
-    """A quiz as text, the same whether read from what the connector sends or
-    from what Canvas returns, so two versions can be compared line by line."""
-    ordered = sorted(questions, key=lambda q: q.get("position") or 0)
-    summary = {
-        **{name: _plain(settings.get(name)) for name in _QUIZ_SETTINGS},
-        "questions": [
-            {
-                "name": q.get("question_name"),
-                "type": q.get("question_type"),
-                "points": _plain(q.get("points_possible")),
-                "text": q.get("question_text"),
-                "answers": [_answer(a) for a in q.get("answers") or []],
-                "other options": q.get("matching_answer_incorrect_matches") or None,
-            }
-            for q in ordered
-        ],
-    }
-    return json.dumps(summary, indent=2, ensure_ascii=False)
-
-
-def _answer(raw: dict[str, Any]) -> dict[str, Any]:
-    answer = {}
-    for name, keys in _ANSWER_FIELDS.items():
-        value = next((raw[k] for k in keys if raw.get(k) not in (None, "")), None)
-        if value is not None:
-            answer[name] = _plain(value)
-    return answer
-
-
-def _plain(value: Any) -> Any:
-    """Numbers as floats, so Canvas's 1 and the connector's 1.0 compare equal."""
-    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else value
 
 
 _BLOCK_END = re.compile(r"(</(?:p|h[1-6]|li|ul|ol|tr|table|thead|tbody|div|pre|blockquote)>)")

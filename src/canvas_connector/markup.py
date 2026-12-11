@@ -79,9 +79,9 @@ def _render_image(self: Any, tokens: Sequence[Token], idx: int, options: Any, en
     return str(self.image(tokens, idx, options, env))
 
 
-def to_inline_html(markdown: str) -> str:
+def to_inline_html(markdown: str, image_source: ImageSource | None = None) -> str:
     """One line of markdown, such as a quiz option, without a wrapping paragraph."""
-    return str(_MARKDOWN.renderInline(markdown.strip()))
+    return str(_MARKDOWN.renderInline(markdown.strip(), {"image_source": image_source}))
 
 
 def _front_matter_title(header: str) -> str | None:

@@ -9,6 +9,7 @@ option, accepted answer, number or pairing with ✅.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,7 +17,7 @@ from typing import Any
 
 from canvas_connector.markup import ImageSource, read_source, to_html, to_inline_html
 
-QUESTION = re.compile(r"^\*\*Question\s+(\d+)\*\*\s*[—–-]+\s*\*([^*]+)\*")
+QUESTION = re.compile(r"^\*\*Question\s+(\d+)\*\*\s*[—–-]+\s*\*([^*]+)\*(.*)$")
 CORRECT = "✅"
 
 TYPES = {
@@ -60,7 +61,8 @@ class Block:
     label: str
     text: str  # markdown, without the list items
     options: list[str] = field(default_factory=list)  # bulleted items, as written
-    left: list[str] = field(default_factory=list)  # a matching question's numbered items
+    items: list[str] = field(default_factory=list)  # a matching question's numbered items, matched to lettered options
+    note: str = ""  # anything after the type label, such as a key's "(2 correct)"
 
     @property
     def type(self) -> str | None:
@@ -82,6 +84,9 @@ class Question:
             "points_possible": self.points,
             "answers": self.answers,
         }
+        if self.block.type in ("multiple_choice_question", "multiple_answers_question"):
+            # Options may hold code or images, so they go as HTML too.
+            question["answers"] = [{**a, "answer_html": to_inline_html(a["answer_text"], image_source)} for a in self.answers]
         if self.block.type == "matching_question":
             question["matching_answer_incorrect_matches"] = "\n".join(self.distractors)
         return question
@@ -158,7 +163,7 @@ def _split(body: str) -> tuple[str, list[Block]]:
     for start, end in zip(starts, [*starts[1:], len(lines)]):
         match = QUESTION.match(lines[start])
         assert match is not None
-        blocks.append(_block(int(match.group(1)), match.group(2), lines[start + 1 : end]))
+        blocks.append(_block(int(match.group(1)), match.group(2), lines[start + 1 : end], match.group(3).strip()))
     return preamble, blocks
 
 
@@ -167,7 +172,7 @@ _NUMBERED = re.compile(r"^\d+\.\s+(.*)$")
 _LABEL = re.compile(r"^\*\*[^*]+:\*\*\s*$")
 
 
-def _block(number: int, label: str, lines: list[str]) -> Block:
+def _block(number: int, label: str, lines: list[str], note: str) -> Block:
     lines = [line for line in lines if line.strip() != "---"]
     first_item = next((i for i, line in enumerate(lines) if _OPTION.match(line) or _NUMBERED.match(line)), len(lines))
     items = [line.strip() for line in lines[first_item:] if line.strip()]
@@ -176,8 +181,8 @@ def _block(number: int, label: str, lines: list[str]) -> Block:
         first_item, items = len(lines), []
     text = "\n".join(line for line in lines[:first_item] if not _LABEL.match(line.strip())).strip()
     options = [m.group(1).strip() for i in items if (m := _OPTION.match(i))]
-    left = [m.group(1).strip() for i in items if (m := _NUMBERED.match(i))]
-    return Block(number, label, text, options, left)
+    numbered = [m.group(1).strip() for i in items if (m := _NUMBERED.match(i))]
+    return Block(number, label, text, options, numbered, note)
 
 
 def _question(block: Block, key: Block, points: float, problems: list[str]) -> Question | None:
@@ -188,6 +193,8 @@ def _question(block: Block, key: Block, points: float, problems: list[str]) -> Q
         return None
     if key.type != kind:
         problems.append(f"{where}: the quiz says {block.label.strip()} but the Answer key says {key.label.strip()}")
+    if key.text and _words(key.text) not in _words(block.text):
+        problems.append(f"{where}: the Answer key's question text isn't in the quiz's question")
     count = len(problems)
     answers: list[dict[str, Any]] = []
     distractors: list[str] = []
@@ -197,6 +204,8 @@ def _question(block: Block, key: Block, points: float, problems: list[str]) -> Q
         accepted = _marked(key)
         if not accepted:
             problems.append(f"{where}: the Answer key gives no accepted answer")
+        if any("(also" in a.lower() for a in accepted):
+            problems.append(f"{where}: put each accepted answer on its own ✅ line, not '(also: …)'")
         answers = [{"answer_text": _before_note(a), "answer_weight": 100} for a in accepted]
     elif kind == "numerical_question":
         answers = _numbers(key, where, problems)
@@ -224,11 +233,13 @@ def _choices(block: Block, key: Block, kind: str, where: str, problems: list[str
             problems.append(f"{where}: the quiz's option '{option}' isn't in the Answer key")
     if not correct:
         problems.append(f"{where}: the Answer key marks no correct option")
+    elif (stated := re.search(r"(\d+)\s+correct", key.note)) and int(stated.group(1)) != len(correct):
+        problems.append(f"{where}: the Answer key says {stated.group(1)} correct but marks {len(correct)}")
     elif kind != "multiple_answers_question" and len(correct) > 1:
         problems.append(f"{where}: the Answer key marks {len(correct)} correct options; a {block.label.strip()} question has one")
     if kind == "true_false_question":
         return [{"answer_text": o, "answer_weight": 100 if o in correct else 0} for o in options]
-    return [{"answer_text": o, "answer_html": to_inline_html(o), "answer_weight": 100 if o in correct else 0} for o in options]
+    return [{"answer_text": o, "answer_weight": 100 if o in correct else 0} for o in options]
 
 
 def _matching_option(written: str, options: list[str]) -> str | None:
@@ -236,6 +247,10 @@ def _matching_option(written: str, options: list[str]) -> str | None:
     followed by ` — a note`. The longest such option wins."""
     fits = [o for o in options if written == o or written.startswith(o + " — ") or written.startswith(o + " - ")]
     return max(fits, key=len) if fits else None
+
+
+def _words(text: str) -> str:
+    return " ".join(text.split())
 
 
 def _marked(key: Block) -> list[str]:
@@ -289,7 +304,7 @@ def _pairs(block: Block, key: Block, where: str, problems: list[str]) -> tuple[l
             problems.append(f"{where}: can't read '{item}' as a pairing, such as 1 → B")
             continue
         number, letter = int(match.group(1)), match.group(2).upper()
-        if not 1 <= number <= len(block.left):
+        if not 1 <= number <= len(block.items):
             problems.append(f"{where}: the Answer key matches {number}, which isn't an item")
         elif letter not in right:
             problems.append(f"{where}: the Answer key matches {number} to {letter}, which isn't an option")
@@ -297,11 +312,11 @@ def _pairs(block: Block, key: Block, where: str, problems: list[str]) -> tuple[l
             problems.append(f"{where}: the Answer key matches {number} twice")
         else:
             pairs[number] = letter
-    for number in range(1, len(block.left) + 1):
+    for number in range(1, len(block.items) + 1):
         if number not in pairs and not any(p.startswith(f"{where}: the Answer key matches {number} ") for p in problems):
             problems.append(f"{where}: the Answer key doesn't match item {number}")
     answers = [
-        {"answer_match_left": _plain_text(block.left[n - 1]), "answer_match_right": _plain_text(right[letter]), "answer_weight": 100}
+        {"answer_match_left": _plain_text(block.items[n - 1]), "answer_match_right": _plain_text(right[letter]), "answer_weight": 100}
         for n, letter in sorted(pairs.items())
     ]
     used = set(pairs.values())
@@ -359,3 +374,50 @@ def _scoring_policy(preamble: str) -> str:
     if "latest" in text or "most recent" in text or "last" in text:
         return "keep_latest"
     return "keep_highest"
+
+
+_QUIZ_SETTINGS = ("title", "description", "quiz_type", "time_limit", "allowed_attempts", "scoring_policy")
+_ANSWER_FIELDS = {
+    "text": ("answer_text", "text"),
+    "html": ("answer_html", "html"),
+    "weight": ("answer_weight", "weight"),
+    "left": ("answer_match_left", "left"),
+    "right": ("answer_match_right", "right"),
+    "exact": ("answer_exact", "exact"),
+    "margin": ("answer_error_margin", "margin"),
+}
+
+
+def quiz_summary(settings: dict[str, Any], questions: list[dict[str, Any]]) -> str:
+    """A quiz as text, the same whether read from what the connector sends or
+    from what Canvas returns, so two versions can be compared line by line."""
+    ordered = sorted(questions, key=lambda q: q.get("position") or 0)
+    summary = {
+        **{name: _plain(settings.get(name)) for name in _QUIZ_SETTINGS},
+        "questions": [
+            {
+                "name": q.get("question_name"),
+                "type": q.get("question_type"),
+                "points": _plain(q.get("points_possible")),
+                "text": q.get("question_text"),
+                "answers": [_answer(a) for a in q.get("answers") or []],
+                "other options": q.get("matching_answer_incorrect_matches") or None,
+            }
+            for q in ordered
+        ],
+    }
+    return json.dumps(summary, indent=2, ensure_ascii=False)
+
+
+def _answer(raw: dict[str, Any]) -> dict[str, Any]:
+    answer = {}
+    for name, keys in _ANSWER_FIELDS.items():
+        value = next((raw[k] for k in keys if raw.get(k) not in (None, "")), None)
+        if value is not None:
+            answer[name] = _plain(value)
+    return answer
+
+
+def _plain(value: Any) -> Any:
+    """Numbers as floats, so Canvas's 1 and the connector's 1.0 compare equal."""
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else value

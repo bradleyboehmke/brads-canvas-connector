@@ -110,7 +110,7 @@ canvas gradebook bana4080                                      # every section's
 canvas upload-scores bana4080-001 "Participation" scores.csv   # add --dry-run to check first
 ```
 
-Pages and quizzes are Pushed from a Course repo, the master copy, into a Course or every Course in an Offering. Each lands as a Draft, matched to the existing item by its title (a leading `# heading`, or a Quarto `title:`), so pushing again updates it instead of making a duplicate. Markdown and Quarto keep their headings, lists, links, tables, callouts and highlighted code; Quarto code is shown, never run. Local images upload once to a hidden `connector-images` folder in the Course's files. A Push never sets or changes due dates.
+Pages and quizzes are Pushed from a Course repo, the master copy, into a Course or every Course in an Offering. Each lands as a Draft, matched to the existing item by its title (a leading `# heading`, or a Quarto `title:`), so pushing again updates it instead of making a duplicate. Markdown and Quarto keep their headings, lists, links, tables, callouts and highlighted code; Quarto code is shown, never run. Local images are copied once into a hidden `connector-images` folder in the Course's files. A Push never sets or changes due dates.
 
 ```bash
 canvas push bana4080 book/module-06-overview.qmd --dry-run      # what would be created or updated where
@@ -120,7 +120,7 @@ canvas push bana4080 assignments/quizzes/week-06-quiz.md        # Draft Classic 
 canvas release bana4080 book/module-06-overview.qmd             # students see it, after you confirm
 ```
 
-A push record per Course, `$CANVAS_DATA_DIR/<term>/<course>/pushed.json`, holds what was last pushed. If someone edited the item in Canvas since then, or an item with that title was never pushed from here, the Push stops and shows the differences; bring the edit into the repo, or rerun with `--force` to overwrite it. Updating a page students can already see asks for its own confirmation; a Released quiz is refused, so unpublish it in Canvas first.
+A push record per Course, `$CANVAS_DATA_DIR/<term>/<course>/pushed.json`, holds what was last pushed. If someone edited the item in Canvas since then, or an item with that title was never pushed from here, the Push stops and shows the differences; bring the edit into the repo, or rerun with `--force` to overwrite it. Updating a page students can already see asks for its own confirmation; a Released quiz is refused, so turn it back into a Draft in Canvas first.
 
 A quiz file is a `# ` title, a header whose `**Points:**`, `**Time limit:**` and `**Attempts:**` lines set the quiz's settings, then questions headed `**Question 1** — *Multiple Choice*` (also True/False, Multiple Select, Fill in the Blank, Numeric, Essay and Match Each). Its Answer key, never committed, lives at `instructor/answer-keys/<quiz name>-key.md` in the Course repo (or pass `--key`) and mirrors the quiz, marking each correct answer with ✅:
 
@@ -145,7 +145,7 @@ A quiz file is a `# ` title, a header whose `**Points:**`, `**Time limit:**` and
 - ✅ 2 → C
 ```
 
-The Push refuses a quiz whose Answer key is missing or doesn't match it (a question missing, a different type, an option not in the quiz, no correct answer marked), listing every problem.
+The Push refuses a quiz whose Answer key is missing or doesn't match it, listing every problem: a question missing, a different type, an option not in the quiz, no correct answer marked, a Multiple Select whose `(2 correct)` count disagrees with its ✅ marks, or question text repeated in the key that isn't in the quiz.
 
 ## Development
 

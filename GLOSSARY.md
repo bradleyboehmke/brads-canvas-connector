@@ -1,0 +1,61 @@
+# Canvas Connector
+
+The vocabulary for managing Brad's UC courses on Canvas: what the connector acts on, and the states a change moves through before students see it.
+
+## Where things live
+
+**Term**:
+A UC academic term, written as its short code (e.g., `26FS` for Fall 2026, `27SS` for Spring 2027).
+_Avoid_: Semester, session
+
+**Course**:
+One Canvas course: a single section of a UC course in a single Term (e.g., 26FS BANA 4080 section 001).
+_Avoid_: Class, course shell, section (as a synonym)
+
+**Offering**:
+All Courses for the same course number in the same Term (e.g., 26FS BANA 4080 = sections 001 and 002).
+_Avoid_: Course group, cross-list, class
+
+**Sandbox**:
+A practice Course with no students, used to try a change before making it in a real Course.
+_Avoid_: Test course, dev course
+
+**Course repo**:
+The git repository holding one UC course's materials (e.g., `uc-bana-4080`); the master copy of the pages and quizzes pushed to its Courses.
+_Avoid_: Content repo, course site
+
+**Answer key**:
+The private companion to a quiz in a Course repo that marks the correct answers; never committed.
+_Avoid_: Solutions, key file
+
+**Push**:
+Copying a page or quiz from a Course repo into one or more Courses, creating or updating it as a Draft. Matched to the existing item by title.
+_Avoid_: Sync, deploy, upload (reserved for grades)
+
+## Visibility to students
+
+**Draft**:
+Anything the connector has put in Canvas that students cannot yet see: an unpublished item or a hidden grade.
+_Avoid_: Unpublished, hidden, pending
+
+**Release**:
+Making a Draft visible to students, whether by publishing an item or posting grades. Never happens without Brad's explicit confirmation.
+_Avoid_: Publish, post, go live
+
+## Grading
+
+**Draft grade**:
+A score and feedback for one submission, drafted against the assignment's rubric, that Brad has not yet approved.
+_Avoid_: AI grade, suggested grade, proposed score
+
+**Feedback file**:
+The record of one submission's grade: total score, points and comments per rubric criterion, and overall feedback. For a group assignment there is one per group.
+_Avoid_: Grade sheet, comments file
+
+**Grading summary**:
+Brad's private overview of one assignment's grading (deductions, open decisions, class-wide themes); never shown to students.
+_Avoid_: Report, overview
+
+**Student data**:
+Anything that identifies a student or their work: rosters, submissions, scores, and feedback.
+_Avoid_: PII (too narrow), course data

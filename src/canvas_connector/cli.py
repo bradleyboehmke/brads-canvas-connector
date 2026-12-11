@@ -352,8 +352,15 @@ def feedback(context: CommandContext, course: str, assignment: str, term: str | 
 @click.argument("assignment")
 @term_option
 @click.option("--dry-run", is_flag=True, help="Show each score and comment, and upload nothing.")
+@click.option(
+    "--yes",
+    is_flag=True,
+    help="Upload the Draft grades without asking. A change to a grade students can already see is skipped.",
+)
 @pass_context
-def upload(context: CommandContext, course: str, assignment: str, term: str | None, dry_run: bool) -> None:
+def upload(
+    context: CommandContext, course: str, assignment: str, term: str | None, dry_run: bool, yes: bool
+) -> None:
     """Upload an assignment's Feedback files as Draft grades.
 
     Every Feedback file is checked against the rubric first; any problem stops
@@ -364,7 +371,7 @@ def upload(context: CommandContext, course: str, assignment: str, term: str | No
     found_course = context.catalog.resolve_one(course, term)
     found_assignment = find_assignment(context.client, found_course, assignment)
     planned = plan_feedback_upload(context.client, found_course, found_assignment, root)
-    confirm_and_send(context, found_course, found_assignment, planned, dry_run)
+    confirm_and_send(context, found_course, found_assignment, planned, dry_run, yes)
 
 
 @cli.command("release-grades")
@@ -372,9 +379,10 @@ def upload(context: CommandContext, course: str, assignment: str, term: str | No
 @click.argument("assignment")
 @term_option
 @click.option("--dry-run", is_flag=True, help="Show how many students would see their grade, and Release nothing.")
+@click.option("--yes", is_flag=True, help="Release without asking, once you have already confirmed it.")
 @pass_context
 def release_grades_command(
-    context: CommandContext, course: str, assignment: str, term: str | None, dry_run: bool
+    context: CommandContext, course: str, assignment: str, term: str | None, dry_run: bool, yes: bool
 ) -> None:
     """Release an assignment's Draft grades, so every student sees theirs at once."""
     found_course = context.catalog.resolve_one(course, term)
@@ -387,7 +395,7 @@ def release_grades_command(
     if dry_run:
         click.echo(f"Dry run: releasing {where}, {plural(drafts, 'student')} would see their grade. Nothing released.")
         return
-    if not click.confirm(f"Release grades for {where}? {plural(drafts, 'student')} will see their grade"):
+    if not yes and not click.confirm(f"Release grades for {where}? {plural(drafts, 'student')} will see their grade"):
         click.echo("Nothing released.")
         return
     release_grades(context.client, found_assignment)
@@ -551,10 +559,16 @@ def push_target(p: PlannedPush) -> str:
 
 
 def confirm_and_send(
-    context: CommandContext, course: Course, assignment: Assignment, planned: list[PlannedGrade], dry_run: bool
+    context: CommandContext,
+    course: Course,
+    assignment: Assignment,
+    planned: list[PlannedGrade],
+    dry_run: bool,
+    yes: bool = False,
 ) -> None:
     """Show the grades, then send them as Drafts once confirmed. A
-    change to a grade students can already see is confirmed one by one."""
+    change to a grade students can already see is confirmed one by one;
+    `yes` confirms the Drafts only and skips those changes."""
     points = format_points(assignment.points_possible)
     click.echo(f"Grades for {assignment.name} in {course.qualified_name}:")
     for p in planned:
@@ -576,12 +590,20 @@ def confirm_and_send(
         click.echo("Dry run: nothing uploaded.")
         return
     students = sum(p.grade.student_count for p in drafts)
-    if drafts and not click.confirm(
+    if drafts and not yes and not click.confirm(
         f"Upload {plural(len(drafts), 'Draft grade')} to {course.qualified_name} "
         f"({plural(students, 'student')})? Students see nothing until you Release them."
     ):
         click.echo("Nothing uploaded.")
         return
+    if yes:
+        for p in regrades:
+            click.echo(
+                f"Skipped {p.grade.name}'s Released grade ({format_points(p.old_score)} to "
+                f"{format_score(p.grade.score)}): run `canvas upload {course.short_name} {assignment.id}` "
+                "without --yes to confirm it."
+            )
+        regrades = []
     approved = [
         p
         for p in regrades

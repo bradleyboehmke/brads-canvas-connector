@@ -8,7 +8,7 @@ A command-line tool and Claude Code plugin for managing UC courses on Canvas.
 
 Running several UC courses on Canvas, each split into separate sections, means repeating the same clicks every Term: posting announcements to each section, downloading and grading submissions, entering rubric scores and comments one by one, and rebuilding pages and quizzes. This project replaces that with a `canvas` command and Claude Code workflows. They act on a Course or a whole Offering at once, draft rubric-based feedback for review, and push pages and quizzes from the course repos. Nothing is shown to students until it's explicitly Released, and student data stays outside every repository.
 
-This project is being built in stages from the v1 spec in [issue #1](https://github.com/bradleyboehmke/brads-canvas-connector/issues/1). Stage 1 (read-only commands with Course name resolution), Stage 2 (announcements), Stage 3 (downloading submissions), Stage 4 (grades: Feedback files, upload, Release and CSV) and Stage 5 (pushing pages and quizzes) are done. The Claude Code grading skill comes next.
+This project is being built in stages from the v1 spec in [issue #1](https://github.com/bradleyboehmke/brads-canvas-connector/issues/1). Stage 1 (read-only commands with Course name resolution), Stage 2 (announcements), Stage 3 (downloading submissions), Stage 4 (grades: Feedback files, upload, Release and CSV), Stage 5 (pushing pages and quizzes) and the Claude Code grading skill are done.
 
 ## Installation
 
@@ -16,6 +16,13 @@ Install it as a global command with `uv`:
 
 ```bash
 uv tool install git+https://github.com/bradleyboehmke/brads-canvas-connector
+```
+
+Add the Claude Code plugin, which holds the grading skill, from inside Claude Code:
+
+```text
+/plugin marketplace add bradleyboehmke/brads-canvas-connector
+/plugin install canvas-connector@brads-canvas-connector
 ```
 
 It reads your Canvas personal access token and Canvas address from the `CANVAS_API_TOKEN` and `CANVAS_BASE_URL` environment variables. Downloaded submissions, Feedback files and gradebooks go in the Student data folder named by `CANVAS_DATA_DIR`, which must be outside every git repository ([ADR 0001](docs/adr/0001-student-data-outside-repos.md)); the connector refuses a folder inside one.
@@ -92,6 +99,8 @@ canvas upload bana4080-001 "Lab 1"              # Draft grades, after you confir
 canvas release-grades bana4080-001 "Lab 1"      # every student sees their grade, after you confirm
 ```
 
+Add `--yes` to `upload` or `release-grades` to skip the question once you have already confirmed it elsewhere, as the grading skill does after asking you in chat. With `--yes`, `upload` sends only Draft grades; a change to a grade students can already see is skipped and named, so it still needs your answer in a terminal.
+
 ```text
 $CANVAS_DATA_DIR/26FS/bana4080-001-full/
 ├── gradebook.csv                 # canvas gradebook
@@ -102,6 +111,8 @@ $CANVAS_DATA_DIR/26FS/bana4080-001-full/
     └── feedback/
         └── quinn-avery.md        # one Feedback file per student or group
 ```
+
+In Claude Code, `/grade-assignment bana4080-001 "Lab 1"` runs the whole process in one session: it finds the assignment and its rubric, downloads the submissions, writes a Draft grade into every Feedback file and a Grading summary, then stops for your review. After you've read and edited the files, it uploads the Draft grades and Releases them, asking you in chat before each step. It runs only when you type it. Using Claude on real student work depends on UC policy on AI tools and student data, so the skill asks you to confirm a Course is cleared before it reads any submission (a Sandbox needs no check).
 
 Gradebooks download as CSV, one per Course (an Offering gives one per section). Scores from outside Canvas upload from a CSV with `login_id` and `score` columns; a row that matches no student stops the whole upload, and the grades stay Drafts until Released:
 
@@ -153,6 +164,12 @@ The Push refuses a quiz whose Answer key is missing or doesn't match it, listing
 uv sync
 uv run pytest     # never contacts Canvas: tests use saved responses in tests/fixtures/canvas/
 uv run mypy
+```
+
+Live tests run the same commands against real Canvas, in a Sandbox only. They are skipped unless you name the Sandbox, stop before sending anything if that Course is not a Sandbox or has any student, and delete what they create:
+
+```bash
+CANVAS_LIVE_SANDBOX=boehmkbcs-sandbox-001 uv run pytest tests/test_live.py
 ```
 
 ## Documentation

@@ -1,0 +1,14 @@
+{
+  "name": "brads-canvas-connector",
+  "owner": {
+    "name": "Brad Boehmke"
+  },
+  "description": "The canvas-connector Claude Code plugin.",
+  "plugins": [
+    {
+      "name": "canvas-connector",
+      "source": "./",
+      "description": "Claude Code skills that run multi-step Canvas jobs on the canvas command, starting with grading an assignment."
+    }
+  ]
+}

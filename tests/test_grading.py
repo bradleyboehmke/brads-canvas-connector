@@ -193,6 +193,15 @@ def test_declining_the_upload_sends_nothing(grading: FakeCanvas, data_dir: Path)
     assert "Nothing uploaded." in result.stdout
 
 
+def test_upload_with_yes_sends_draft_grades_without_asking(grading: FakeCanvas, data_dir: Path) -> None:
+    write_feedback(data_dir, "quinn-avery.md", AVERY)
+    result = run(grading, data_dir, "upload", "bana4080-002", "Lab 1", "--yes")
+    assert result.exit_code == 0, result.output
+    assert "?" not in result.stdout
+    assert [s[1] for s in sent(grading) if s[0] == "PUT"] == ["/courses/102/assignments/5001/submissions/11"]
+    assert "Uploaded 1 Draft grade" in result.stdout
+
+
 def test_every_problem_in_every_feedback_file_is_reported_and_nothing_is_sent(
     grading: FakeCanvas, data_dir: Path
 ) -> None:
@@ -350,6 +359,16 @@ def test_changing_a_released_grade_shows_old_and_new_and_needs_its_own_confirmat
     assert "1 change to Released grades" in accepted.stdout
 
 
+def test_upload_with_yes_leaves_a_released_grade_unchanged_and_says_so(grading: FakeCanvas, data_dir: Path) -> None:
+    grading.routes["/courses/102/assignments/5001/submissions"] = graded(15, True, AVERY_IN_CANVAS, [AVERY_COMMENT])
+    write_feedback(data_dir, "quinn-avery.md", AVERY)
+    result = run(grading, data_dir, "upload", "bana4080-002", "Lab 1", "--yes")
+    assert result.exit_code == 0, result.output
+    assert grading.writes() == []
+    assert "Skipped Quinn, Avery's Released grade (15 to 17.5)" in result.stdout
+    assert "run `canvas upload bana4080-002 5001` without --yes to confirm it" in result.stdout
+
+
 def test_an_assignment_that_already_hides_grades_is_left_as_it_is(grading: FakeCanvas, data_dir: Path) -> None:
     assignments = saved("assignments")
     assignments[0]["post_manually"] = True
@@ -382,6 +401,15 @@ def test_release_grades_names_the_course_and_how_many_students_will_see_them(
     assert "postAssignmentGrades" in body["query"]
     assert body["variables"] == {"assignmentId": "5001"}
     assert "Released" in result.stdout
+
+
+def test_release_grades_with_yes_releases_without_asking(draft_grades: FakeCanvas, data_dir: Path) -> None:
+    result = run(draft_grades, data_dir, "release-grades", "bana4080-002", "Lab 1", "--yes")
+    assert result.exit_code == 0, result.output
+    assert "?" not in result.stdout
+    (_, _, body), = sent(draft_grades)
+    assert "postAssignmentGrades" in body["query"]
+    assert "Released grades for Lab 1: Exploring Data in bana4080-002-full to 2 students." in result.stdout
 
 
 def test_declining_release_sends_nothing(draft_grades: FakeCanvas, data_dir: Path) -> None:

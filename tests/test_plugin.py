@@ -1,0 +1,58 @@
+"""The Claude Code plugin shipped in this repo: its manifests load, and every
+`canvas` command its skills tell Claude to run exists with those options."""
+
+import json
+import re
+from pathlib import Path
+
+import click
+import pytest
+
+from canvas_connector.cli import cli
+
+ROOT = Path(__file__).parent.parent
+SKILLS = sorted((ROOT / "skills").glob("*/SKILL.md"))
+
+
+def frontmatter(path: Path) -> dict[str, str]:
+    text = path.read_text()
+    assert text.startswith("---\n"), f"{path} has no frontmatter"
+    head = text.split("---\n")[1]
+    return dict(line.split(": ", 1) for line in head.splitlines() if ": " in line)
+
+
+def test_the_marketplace_offers_this_repo_as_the_plugin() -> None:
+    plugin = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())
+    marketplace = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())
+    (listed,) = marketplace["plugins"]
+    assert listed["name"] == plugin["name"]
+    assert listed["source"] == "./"
+
+
+def test_the_grade_assignment_skill_runs_only_when_typed() -> None:
+    meta = frontmatter(ROOT / "skills" / "grade-assignment" / "SKILL.md")
+    assert meta["name"] == "grade-assignment"
+    assert meta["disable-model-invocation"] == "true"
+
+
+def test_the_grading_skill_says_using_claude_on_real_student_work_depends_on_uc_policy() -> None:
+    text = (ROOT / "skills" / "grade-assignment" / "SKILL.md").read_text()
+    assert "UC policy" in text
+
+
+def commands_in(path: Path) -> list[str]:
+    return re.findall(r"`(canvas [^`]+)`", path.read_text())
+
+
+@pytest.mark.parametrize("skill", SKILLS, ids=lambda p: p.parent.name)
+def test_every_canvas_command_a_skill_runs_exists_with_its_options(skill: Path) -> None:
+    commands = commands_in(skill)
+    assert commands, f"{skill} runs no canvas commands"
+    for line in commands:
+        words = line.split()
+        command = cli.commands.get(words[1]) if len(words) > 1 else None
+        assert isinstance(command, click.Command), f"{skill.parent.name}: no command in `{line}`"
+        options = {opt for param in command.params for opt in param.opts}
+        for word in words[2:]:
+            if word.startswith("--"):
+                assert word in options, f"{skill.parent.name}: `{line}` uses {word}, which {words[1]} lacks"

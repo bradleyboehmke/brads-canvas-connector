@@ -35,12 +35,12 @@ canvas groups bana4080-001              # groups and their members
 
 Add `--json` to any of these for machine-readable output.
 
-Announcements go to one Course or every Course in an Offering. Each one shows a preview of the text, the Courses and how many students will see it, then posts only after you confirm. Write the text inline, or in a markdown file whose leading `# heading` is the title:
+Announcements go to one Course or every Course in an Offering. Each one shows a preview of the text, the Courses and how many students will see it, then releases it only after you confirm. Write the text inline, or in a markdown file whose leading `# heading` is the title:
 
 ```bash
 canvas announce bana4080 --title "Exam 2 moved" --message "Exam 2 is now **Friday**."
 canvas announce bana4080-001 --file week5.md --at "2026-12-15 09:00"   # scheduled, in local time
-canvas announce bana4080 --file week5.md --dry-run                      # preview only, posts nothing
+canvas announce bana4080 --file week5.md --dry-run                      # preview only, releases nothing
 ```
 
 ## Development

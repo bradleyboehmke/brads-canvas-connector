@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from datetime import datetime, tzinfo
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import click
 
-from canvas_connector.announcements import Announcement, parse_post_time, post, recipients
+from canvas_connector.announcements import Announcement, parse_post_time, recipients, release
 from canvas_connector.assignments import Assignment, Criterion, find_assignment, list_assignments
 from canvas_connector.client import CanvasClient, CanvasError, ConfigError
 from canvas_connector.courses import Course, CourseCatalog
@@ -35,7 +36,7 @@ class CommandContext:
     def __init__(self, client: CanvasClient | None = None, now: datetime | None = None) -> None:
         self._client = client
         self._catalog: CourseCatalog | None = None
-        self.now = now or datetime.now().astimezone()
+        self.now = now or datetime.now(local_zone())
 
     @property
     def client(self) -> CanvasClient:
@@ -48,6 +49,16 @@ class CommandContext:
         if self._catalog is None:
             self._catalog = CourseCatalog.load(self.client)
         return self._catalog
+
+
+def local_zone() -> tzinfo | None:
+    """The computer's time zone with its daylight-saving rules, so a post time
+    in summer gets summer time. Falls back to today's fixed offset."""
+    try:
+        with open("/etc/localtime", "rb") as zone_file:
+            return ZoneInfo.from_file(zone_file)
+    except (OSError, ZoneInfoNotFoundError, ValueError):
+        return datetime.now().astimezone().tzinfo
 
 
 pass_context = click.make_pass_decorator(CommandContext)
@@ -248,10 +259,10 @@ def announce(
     term: str | None,
     dry_run: bool,
 ) -> None:
-    """Post an announcement to a Course, or to every Course in an Offering.
+    """Release an announcement to a Course, or to every Course in an Offering.
 
     Write the text with --message or in a markdown file with --file. Shows a
-    preview and posts only after you confirm.
+    preview and releases it only after you confirm.
     """
     if message is not None and message_file is not None:
         raise click.UsageError("Use --message or --file, not both.")
@@ -263,22 +274,24 @@ def announce(
     announcement = Announcement.from_markdown(message, title, when)
     audience = recipients(context.client, context.catalog.resolve(course, term))
     click.echo(f"Announcement: {announcement.title}")
-    click.echo(f"When: {when.strftime('%a %Y-%m-%d %H:%M %Z') if when else 'now'}")
+    when_text = f"at {when.strftime('%a %Y-%m-%d %H:%M %Z')}" if when else "now"
+    click.echo(f"When: {when_text.removeprefix('at ')}")
     click.echo("To:")
     for r in audience:
-        click.echo(f"  {r.course.short_name} ({r.course.name}): {r.students} students")
+        click.echo(f"  {r.course.qualified_name} ({r.course.name}): {plural(r.students, 'student')}")
     click.echo("-" * 60)
     click.echo(announcement.message)
     click.echo("-" * 60)
     if dry_run:
-        click.echo("Dry run: nothing posted.")
+        click.echo("Dry run: nothing released.")
         return
     students = sum(r.students for r in audience)
-    if not click.confirm(f"Post this announcement to {plural(len(audience), 'Course')} ({plural(students, 'student')})?"):
-        click.echo("Nothing posted.")
+    reach = f"{plural(len(audience), 'Course')} ({plural(students, 'student')})"
+    if not click.confirm(f"Release this announcement to {reach} {when_text}?"):
+        click.echo("Nothing released.")
         return
-    for done in post(context.client, [r.course for r in audience], announcement):
-        click.echo(f"{'Scheduled for' if when else 'Posted to'} {done.course.short_name}: {done.url}")
+    for done in release(context.client, [r.course for r in audience], announcement):
+        click.echo(f"{'Scheduled for' if when else 'Released to'} {done.course.qualified_name}: {done.url}")
 
 
 # --- output helpers --------------------------------------------------------

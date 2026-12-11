@@ -1,7 +1,7 @@
-"""Announcements: compose one, see who it reaches, and post it to one or more Courses.
+"""Announcements: compose one, see who it reaches, and Release it to one or more Courses.
 
-Announcements have no Draft state in Canvas, so posting (or scheduling) one is
-its Release: callers must preview and confirm before calling `post`.
+Announcements have no Draft state in Canvas, so creating (or scheduling) one is
+its Release: callers must preview and confirm before calling `release`.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from markdown_it import MarkdownIt
 
@@ -57,19 +56,19 @@ def recipients(client: CanvasClient, courses: Sequence[Course]) -> list[Recipien
     return found
 
 
-class PartlyPosted(CanvasError):
-    """Posting failed after the announcement already went to some Courses."""
+class PartlyReleased(CanvasError):
+    """Releasing failed after the announcement already went to some Courses."""
 
 
 @dataclass(frozen=True)
-class Posted:
+class Released:
     course: Course
     url: str
 
 
-def post(client: CanvasClient, courses: Sequence[Course], announcement: Announcement) -> list[Posted]:
+def release(client: CanvasClient, courses: Sequence[Course], announcement: Announcement) -> list[Released]:
     """Create the announcement in each Course. This is a Release: confirm first."""
-    done: list[Posted] = []
+    done: list[Released] = []
     for course in courses:
         body: dict[str, Any] = {"title": announcement.title, "message": announcement.html, "is_announcement": True}
         if announcement.post_at is not None:
@@ -79,12 +78,12 @@ def post(client: CanvasClient, courses: Sequence[Course], announcement: Announce
         except CanvasError as exc:
             if not done:
                 raise
-            missed = [c.short_name for c in courses[len(done) :]]
-            raise PartlyPosted(
-                f"{exc}\nAlready posted to {', '.join(d.course.short_name for d in done)}; "
-                f"not posted to {', '.join(missed)}."
+            missed = [c.qualified_name for c in courses[len(done) :]]
+            raise PartlyReleased(
+                f"{exc}\nAlready released to {', '.join(d.course.qualified_name for d in done)}; "
+                f"not released to {', '.join(missed)}."
             ) from exc
-        done.append(Posted(course, str(topic.get("html_url", ""))))
+        done.append(Released(course, str(topic.get("html_url", ""))))
     return done
 
 
@@ -98,8 +97,8 @@ def parse_post_time(text: str, now: datetime) -> datetime:
     except ValueError:
         raise ValueError(f"Can't read the post time '{text}'. Write it as YYYY-MM-DD HH:MM, e.g. 2026-12-15 09:00.") from None
     if when.tzinfo is None:
-        # A named zone applies its own daylight-saving rules; otherwise use the system's.
-        when = when.replace(tzinfo=now.tzinfo) if isinstance(now.tzinfo, ZoneInfo) else when.astimezone()
+        # `now` carries the local zone, whose rules give the right offset on that date.
+        when = when.replace(tzinfo=now.tzinfo)
     if when <= now:
         raise ValueError(f"The post time '{text}' is in the past.")
     return when

@@ -61,9 +61,9 @@ def test_dry_run_previews_the_announcement_and_sends_nothing(fake: FakeCanvas) -
     assert result.exit_code == 0, result.output
     assert "Exam 2 moved" in result.stdout
     assert "Exam 2 is now **Friday**." in result.stdout
-    assert "bana4080-001" in result.stdout
+    assert "bana4080-001-full" in result.stdout
     assert "42 students" in result.stdout
-    assert "Dry run: nothing posted." in result.stdout
+    assert "Dry run: nothing released." in result.stdout
     assert fake.writes() == []
 
 
@@ -77,14 +77,14 @@ def test_confirming_posts_the_announcement_as_html(fake: FakeCanvas) -> None:
     assert body["title"] == "Exam 2 moved"
     assert body["message"] == "<p>Exam 2 is now <strong>Friday</strong>.</p>\n"
     assert "delayed_post_at" not in body
-    assert "Posted to bana4080-001: https://canvas.example.edu/courses/101/discussion_topics/7001" in result.stdout
+    assert "Released to bana4080-001-full: https://canvas.example.edu/courses/101/discussion_topics/7001" in result.stdout
 
 
 def test_declining_posts_nothing(fake: FakeCanvas) -> None:
     result = announce(fake, "bana4080-001", "--title", "Exam 2 moved", "--message", "Friday.", answer="n\n")
 
     assert result.exit_code == 0, result.output
-    assert "Nothing posted." in result.stdout
+    assert "Nothing released." in result.stdout
     assert fake.writes() == []
 
 
@@ -92,20 +92,20 @@ def test_an_offering_gets_the_announcement_in_every_course_with_one_confirmation
     result = announce(fake, "bana4080", "--title", "Exam 2 moved", "--message", "Friday.", answer="y\n")
 
     assert result.exit_code == 0, result.output
-    assert "Post this announcement to 2 Courses (80 students)?" in result.stdout
+    assert "Release this announcement to 2 Courses (80 students) now?" in result.stdout
     assert [path for path, _ in posted(fake)] == [
         "/courses/101/discussion_topics",
         "/courses/102/discussion_topics",
     ]
-    assert "Posted to bana4080-001" in result.stdout
-    assert "Posted to bana4080-002" in result.stdout
+    assert "Released to bana4080-001-full" in result.stdout
+    assert "Released to bana4080-002-full" in result.stdout
 
 
 def test_a_markdown_file_supplies_the_title_and_message(fake: FakeCanvas, tmp_path: Path) -> None:
-    draft = tmp_path / "week5.md"
-    draft.write_text("# Week 5 reminders\n\nBring **laptops** on Tuesday.\n")
+    announcement_file = tmp_path / "week5.md"
+    announcement_file.write_text("# Week 5 reminders\n\nBring **laptops** on Tuesday.\n")
 
-    result = announce(fake, "bana4080-001", "--file", str(draft), answer="y\n")
+    result = announce(fake, "bana4080-001", "--file", str(announcement_file), answer="y\n")
 
     assert result.exit_code == 0, result.output
     [(_, body)] = posted(fake)
@@ -138,9 +138,29 @@ def test_a_scheduled_announcement_is_sent_with_its_local_post_time(fake: FakeCan
 
     assert result.exit_code == 0, result.output
     assert "When: Tue 2026-12-15 09:00 EST" in result.stdout
+    assert "Release this announcement to 1 Course (42 students) at Tue 2026-12-15 09:00 EST?" in result.stdout
     [(_, body)] = posted(fake)
     assert body["delayed_post_at"] == "2026-12-15T09:00:00-05:00"
     assert "Scheduled for bana4080-001" in result.stdout
+
+
+def test_a_post_time_after_daylight_saving_starts_uses_daylight_time(fake: FakeCanvas) -> None:
+    result = announce(fake, "bana4080-001", "--title", "Hi", "--message", "Hello", "--at", "2027-03-20 09:00", answer="y\n")
+
+    assert result.exit_code == 0, result.output
+    [(_, body)] = posted(fake)
+    assert body["delayed_post_at"] == "2027-03-20T09:00:00-04:00"
+
+
+def test_the_preview_tells_apart_courses_in_different_parts_of_term(fake: FakeCanvas) -> None:
+    fake.routes["/courses/202"] = {"id": 202, "total_students": 20}
+    fake.routes["/courses/203"] = {"id": 203, "total_students": 21}
+
+    result = announce(fake, "bana7025-002", "--title", "Hi", "--message", "Hello", "--dry-run")
+
+    assert result.exit_code == 0, result.output
+    assert "bana7025-002-1st" in result.stdout
+    assert "bana7025-002-2nd" in result.stdout
 
 
 def test_an_unscheduled_announcement_posts_now(fake: FakeCanvas) -> None:
@@ -166,6 +186,6 @@ def test_a_failure_part_way_through_an_offering_says_where_it_was_already_posted
     result = announce(fake, "bana4080", "--title", "Exam 2 moved", "--message", "Friday.", answer="y\n")
 
     assert result.exit_code == 1
-    assert "Already posted to bana4080-001" in result.stderr
-    assert "not posted to bana4080-002" in result.stderr
+    assert "Already released to bana4080-001-full" in result.stderr
+    assert "not released to bana4080-002-full" in result.stderr
     assert "Internal server error" in result.stderr

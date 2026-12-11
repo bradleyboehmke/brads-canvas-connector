@@ -70,6 +70,11 @@ class CanvasClient:
         """POST a JSON body and return Canvas's JSON reply."""
         return self._request("POST", path, body=body).json()
 
+    def download(self, url: str) -> bytes:
+        """GET a file's bytes, such as a submission's attachment, following
+        Canvas's redirect to where the file is stored."""
+        return self._request("GET", url, follow_redirects=True).content
+
     def get_all(self, path: str, params: Mapping[str, Any] | None = None) -> list[Any]:
         """GET a list, following Canvas pagination to the last page."""
         items: list[Any] = []
@@ -87,12 +92,15 @@ class CanvasClient:
         *,
         params: Mapping[str, Any] | None = None,
         body: Mapping[str, Any] | None = None,
+        follow_redirects: bool = False,
     ) -> httpx.Response:
         # A rate-limited request was refused before Canvas acted on it, so
         # retrying is safe for writes too.
         for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
             try:
-                response = self._http.request(method, url, params=params, json=body)
+                response = self._http.request(
+                    method, url, params=params, json=body, follow_redirects=follow_redirects
+                )
             except httpx.HTTPError as exc:
                 raise CanvasError(f"Could not reach Canvas: {exc}") from exc
             if not _is_rate_limited(response):

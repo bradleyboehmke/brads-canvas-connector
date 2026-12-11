@@ -1,0 +1,16 @@
+[
+  {"id": 9201, "user_id": 11, "assignment_id": 5002, "workflow_state": "submitted", "submission_type": "online_url",
+   "submitted_at": "2026-09-20T15:00:00Z", "late": false, "attempt": 1,
+   "user": {"id": 11, "name": "Avery Quinn", "sortable_name": "Quinn, Avery"},
+   "group": {"id": 401, "name": "Team 1"},
+   "url": "https://github.com/team1/proposal"},
+  {"id": 9202, "user_id": 12, "assignment_id": 5002, "workflow_state": "submitted", "submission_type": "online_url",
+   "submitted_at": "2026-09-20T15:00:00Z", "late": false, "attempt": 1,
+   "user": {"id": 12, "name": "Jordan Ellis", "sortable_name": "Ellis, Jordan"},
+   "group": {"id": 401, "name": "Team 1"},
+   "url": "https://github.com/team1/proposal"},
+  {"id": 9203, "user_id": 13, "assignment_id": 5002, "workflow_state": "unsubmitted", "submission_type": null,
+   "submitted_at": null, "late": false, "attempt": null,
+   "user": {"id": 13, "name": "Riley Moss", "sortable_name": "Moss, Riley"},
+   "group": {"id": 402, "name": "Team 2"}}
+]

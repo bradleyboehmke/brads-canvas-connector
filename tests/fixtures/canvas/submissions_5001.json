@@ -1,0 +1,16 @@
+[
+  {"id": 9001, "user_id": 11, "assignment_id": 5001, "workflow_state": "submitted", "submission_type": "online_upload",
+   "submitted_at": "2026-09-05T01:12:00Z", "late": false, "attempt": 2,
+   "user": {"id": 11, "name": "Avery Quinn", "sortable_name": "Quinn, Avery"},
+   "attachments": [{"id": 7001, "display_name": "lab1.ipynb", "filename": "1693876320_lab1.ipynb", "url": "https://canvas.example.edu/files/7001/download?download_frd=1&verifier=abc"}]},
+  {"id": 9002, "user_id": 12, "assignment_id": 5001, "workflow_state": "graded", "submission_type": "online_upload",
+   "submitted_at": "2026-09-06T14:40:00Z", "late": true, "attempt": 1,
+   "user": {"id": 12, "name": "Jordan Ellis", "sortable_name": "Ellis, Jordan"},
+   "attachments": [
+     {"id": 7002, "display_name": "Lab 1 report.pdf", "filename": "lab1_report.pdf", "url": "https://canvas.example.edu/files/7002/download?download_frd=1&verifier=def"},
+     {"id": 7003, "display_name": "data/clean.csv", "filename": "clean.csv", "url": "https://canvas.example.edu/files/7003/download?download_frd=1&verifier=ghi"}
+   ]},
+  {"id": 9003, "user_id": 13, "assignment_id": 5001, "workflow_state": "unsubmitted", "submission_type": null,
+   "submitted_at": null, "late": false, "attempt": null,
+   "user": {"id": 13, "name": "Riley Moss", "sortable_name": "Moss, Riley"}, "attachments": []}
+]

@@ -1,0 +1,117 @@
+"""The Canvas client: the only module that talks HTTP to Canvas.
+
+It handles authentication, pagination, rate limits and errors, so the rest of
+the library works with plain JSON.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Mapping
+from typing import Any
+
+import httpx
+
+TOKEN_VAR = "CANVAS_API_TOKEN"
+BASE_URL_VAR = "CANVAS_BASE_URL"
+MAX_RATE_LIMIT_RETRIES = 3
+
+
+class CanvasError(Exception):
+    """Canvas returned an error, or could not be reached."""
+
+
+class CanvasAuthError(CanvasError):
+    """Canvas rejected the API token."""
+
+
+class ConfigError(Exception):
+    """The connector is not configured: an environment variable is missing."""
+
+
+class CanvasClient:
+    def __init__(
+        self,
+        base_url: str,
+        token: str,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._http = httpx.Client(
+            base_url=base_url.rstrip("/") + "/api/v1",
+            headers={"Authorization": f"Bearer {token}"},
+            transport=transport,
+            timeout=30.0,
+        )
+        self._sleep = sleep
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str]) -> CanvasClient:
+        token = environ.get(TOKEN_VAR, "").strip()
+        base_url = environ.get(BASE_URL_VAR, "").strip()
+        if not token:
+            raise ConfigError(
+                f"{TOKEN_VAR} is not set. Create a token in Canvas "
+                f"(Account > Settings > New Access Token) and export it as {TOKEN_VAR}."
+            )
+        if not base_url:
+            raise ConfigError(
+                f"{BASE_URL_VAR} is not set. Export your Canvas address, "
+                f"e.g. {BASE_URL_VAR}=https://canvas.example.edu"
+            )
+        return cls(base_url, token)
+
+    def get(self, path: str, params: Mapping[str, Any] | None = None) -> Any:
+        """GET one resource and return its JSON."""
+        return self._request(path, params).json()
+
+    def get_all(self, path: str, params: Mapping[str, Any] | None = None) -> list[Any]:
+        """GET a list, following Canvas pagination to the last page."""
+        items: list[Any] = []
+        response = self._request(path, {"per_page": 100, **(params or {})})
+        items.extend(response.json())
+        while next_link := response.links.get("next"):
+            response = self._request(next_link["url"], None)
+            items.extend(response.json())
+        return items
+
+    def _request(self, url: str, params: Mapping[str, Any] | None) -> httpx.Response:
+        for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
+            try:
+                response = self._http.get(url, params=params)
+            except httpx.HTTPError as exc:
+                raise CanvasError(f"Could not reach Canvas: {exc}") from exc
+            if not _is_rate_limited(response):
+                break
+            if attempt == MAX_RATE_LIMIT_RETRIES:
+                raise CanvasError("Canvas kept refusing requests (rate limit exceeded). Try again in a minute.")
+            self._sleep(2.0**attempt)
+        if response.status_code == 401:
+            raise CanvasAuthError(
+                f"Canvas rejected the API token: it is missing, expired or revoked. "
+                f"Create a new token in Canvas and update {TOKEN_VAR}."
+            )
+        if response.is_error:
+            raise CanvasError(f"Canvas returned {response.status_code} for {url}: {_error_message(response)}")
+        return response
+
+
+def _is_rate_limited(response: httpx.Response) -> bool:
+    return response.status_code == 403 and "rate limit" in response.text.lower()
+
+
+def _error_message(response: httpx.Response) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text.strip() or response.reason_phrase
+    if isinstance(body, dict):
+        errors = body.get("errors")
+        if isinstance(errors, list) and errors:
+            return "; ".join(str(e.get("message", e)) if isinstance(e, dict) else str(e) for e in errors)
+        if isinstance(errors, dict):
+            return str(errors)
+        if "message" in body:
+            return str(body["message"])
+    return response.text.strip()

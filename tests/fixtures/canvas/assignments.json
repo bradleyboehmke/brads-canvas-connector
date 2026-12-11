@@ -1,0 +1,24 @@
+[
+  {
+    "id": 5001, "name": "Lab 1: Exploring Data", "points_possible": 20.0,
+    "due_at": "2026-09-05T03:59:00Z", "submission_types": ["online_upload"],
+    "group_category_id": null, "grade_group_students_individually": false, "published": true,
+    "rubric_settings": {"id": 77, "title": "Lab rubric", "points_possible": 20.0},
+    "rubric": [
+      {"id": "_c1", "description": "Code runs", "long_description": "Notebook runs top to bottom without errors.", "points": 10.0,
+       "ratings": [{"id": "r1", "description": "Full marks", "points": 10.0}, {"id": "r2", "description": "Minor errors", "points": 5.0}, {"id": "r3", "description": "Does not run", "points": 0.0}]},
+      {"id": "_c2", "description": "Interpretation", "long_description": "", "points": 10.0,
+       "ratings": [{"id": "r4", "description": "Insightful", "points": 10.0}, {"id": "r5", "description": "Missing", "points": 0.0}]}
+    ]
+  },
+  {
+    "id": 5002, "name": "Team Project Proposal", "points_possible": 50.0,
+    "due_at": null, "submission_types": ["online_text_entry", "online_url"],
+    "group_category_id": 40, "grade_group_students_individually": false, "published": false
+  },
+  {
+    "id": 5003, "name": "Week 2 Discussion", "points_possible": 5.0,
+    "due_at": "2026-09-12T03:59:00Z", "submission_types": ["discussion_topic"],
+    "group_category_id": null, "grade_group_students_individually": false, "published": true
+  }
+]

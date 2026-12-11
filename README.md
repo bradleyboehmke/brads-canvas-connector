@@ -8,17 +8,40 @@ A command-line tool and Claude Code plugin for managing UC courses on Canvas.
 
 Running several UC courses on Canvas, each split into separate sections, means repeating the same clicks every Term: posting announcements to each section, downloading and grading submissions, entering rubric scores and comments one by one, and rebuilding pages and quizzes. This project replaces that with a `canvas` command and Claude Code workflows. They act on a Course or a whole Offering at once, draft rubric-based feedback for review, and push pages and quizzes from the course repos. Nothing is shown to students until it's explicitly Released, and student data stays outside every repository.
 
-This project is in the design stage, and no code has been written yet. The v1 spec is in [issue #1](https://github.com/bradleyboehmke/brads-canvas-connector/issues/1).
+This project is being built in stages from the v1 spec in [issue #1](https://github.com/bradleyboehmke/brads-canvas-connector/issues/1). Stage 1, read-only commands with Course name resolution, is done. Announcements, submissions, grading and content push come next.
 
 ## Installation
 
-There's nothing to install yet. Once built, it will be installed as a global command with `uv`:
+Install it as a global command with `uv`:
 
 ```bash
 uv tool install git+https://github.com/bradleyboehmke/brads-canvas-connector
 ```
 
 It reads your Canvas personal access token and Canvas address from the `CANVAS_API_TOKEN` and `CANVAS_BASE_URL` environment variables.
+
+## Usage
+
+Courses are named by course number and section (`bana4080-001`), and Offerings by course number alone (`bana4080`). Sandboxes are named by their title (`boehmkbcs-sandbox-001`). Commands use the latest Term with a published Course unless you pass `--term 27SS`.
+
+```bash
+canvas courses                          # this Term's Courses and Offerings, plus Sandboxes
+canvas courses --term 27SS              # next Term's Courses, published or not
+canvas assignments bana4080-001         # points, due dates, submission types, group and rubric flags
+canvas rubric bana4080-001 "Week 5"     # criteria and ratings; name an assignment by id, name or part of it
+canvas roster bana4080-001              # students
+canvas groups bana4080-001              # groups and their members
+```
+
+Add `--json` to any of these for machine-readable output.
+
+## Development
+
+```bash
+uv sync
+uv run pytest     # never contacts Canvas: tests use saved responses in tests/fixtures/canvas/
+uv run mypy
+```
 
 ## Documentation
 

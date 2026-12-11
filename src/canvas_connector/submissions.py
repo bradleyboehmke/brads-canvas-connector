@@ -231,7 +231,8 @@ def _one_per_submitter(raw: list[dict[str, Any]], zone: tzinfo | None, by_group:
         latest = next((r for r in copies if r.get("submitted_at")), copies[0])
         group_submission = _parse(latest, submitter, zone)
         comments = [c for r in copies for c in _comments(r, zone)]
-        submissions.append(replace(group_submission, comments=_unique_in_time_order(comments)))
+        files = _attachments([*(latest.get("attachments") or []), *_comment_files(copies)])
+        submissions.append(replace(group_submission, files=files, comments=_unique_in_time_order(comments)))
     return submissions
 
 
@@ -269,7 +270,7 @@ def _parse(raw: dict[str, Any], submitter: Submitter, zone: tzinfo | None) -> Su
         submitted_at=_time(raw.get("submitted_at"), zone),
         late=bool(raw.get("late")),
         attempt=raw.get("attempt"),
-        files=_attachments(raw.get("attachments") or []),
+        files=_attachments([*(raw.get("attachments") or []), *_comment_files([raw])]),
         text=raw.get("body") or None,
         link=raw.get("url") or None,
         media=_media(raw.get("media_comment")),
@@ -287,6 +288,18 @@ def _comments(raw: dict[str, Any], zone: tzinfo | None) -> list[Comment]:
                 str(c.get("comment") or ""))
         for c in raw.get("submission_comments") or []
     ]
+
+
+def _comment_files(raws: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Files attached to the submission comments, once each (Canvas copies a
+    group's comments to every member), named so they read as comment files."""
+    seen: dict[object, dict[str, Any]] = {}
+    for r in raws:
+        for c in r.get("submission_comments") or []:
+            for a in c.get("attachments") or []:
+                name = str(a.get("display_name") or a.get("filename") or "")
+                seen.setdefault(a["id"], {**a, "display_name": f"comment-{name}"})
+    return list(seen.values())
 
 
 def _unique_in_time_order(comments: list[Comment]) -> list[Comment]:

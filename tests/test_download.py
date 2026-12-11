@@ -334,3 +334,30 @@ def test_files_uploaded_as_quiz_answers_are_saved_under_their_question_number(qu
     jordan = avery.parent / "ellis-jordan"
     assert [p.name for p in jordan.iterdir()] == ["submission.md"]
     assert quiz.writes() == []
+
+
+def test_files_attached_to_submission_comments_are_saved_as_comment_files(fake: FakeCanvas, data_dir: Path) -> None:
+    avery = saved("submissions_5001")[0]
+    fake.routes["/courses/102/assignments/5001/submissions"] = [
+        {**avery, "submission_comments": [
+            {"author_id": 11, "author_name": "Avery Quinn", "created_at": "2026-09-05T12:00:00Z", "comment": "Here it is",
+             "attachments": [{"id": 7003, "display_name": "predictions.csv", "url": "https://canvas.example.edu/files/7003/download"}]},
+        ]}
+    ]
+    download(fake, data_dir, "bana4080-002", "Lab 1")
+    folder = lab1(data_dir) / "submissions" / "quinn-avery"
+    assert (folder / "comment-predictions.csv").read_bytes() == b"a,b\n1,2\n"
+    assert "- comment-predictions.csv" in (folder / "submission.md").read_text()
+
+
+def test_a_file_on_a_group_comment_is_saved_once(grouped: FakeCanvas, data_dir: Path) -> None:
+    copies = saved("submissions_5002")
+    attached = {"id": 7003, "display_name": "notes.csv", "url": "https://canvas.example.edu/files/7003/download"}
+    grouped.routes["/courses/102/assignments/5002/submissions"] = [
+        {**r, "submission_comments": [{**c, "attachments": [attached]} for c in r.get("submission_comments") or []]}
+        for r in copies
+    ]
+    grouped.routes["/files/7003/download"] = file_body(b"a,b\n1,2\n")
+    download(grouped, data_dir, "bana4080-002", "Team Project")
+    team = proposal(data_dir) / "submissions" / "team-1"
+    assert sorted(p.name for p in team.glob("comment-*")) == ["comment-notes.csv"]

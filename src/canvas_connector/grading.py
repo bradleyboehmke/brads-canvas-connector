@@ -439,6 +439,14 @@ def send_grade(client: CanvasClient, course: Course, assignment: Assignment, pla
     client.put(f"/courses/{course.id}/assignments/{assignment.id}/submissions/{grade.user_id}", body)
 
 
+def send_comment(client: CanvasClient, course: Course, assignment: Assignment, user_id: int, text: str) -> None:
+    """Add a comment to one student's submission, leaving its grade as it is."""
+    client.put(
+        f"/courses/{course.id}/assignments/{assignment.id}/submissions/{user_id}",
+        {"comment": {"text_comment": text}},
+    )
+
+
 def _mutate(client: CanvasClient, name: str, query: str, assignment_id: int, **variables: Any) -> None:
     data = client.graphql(query, {"assignmentId": str(assignment_id), **variables})
     errors = (data.get(name) or {}).get("errors")

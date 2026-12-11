@@ -1,0 +1,10 @@
+{
+  "name": "canvas-connector",
+  "version": "0.1.0",
+  "description": "Claude Code skills that run multi-step Canvas jobs on the canvas command, starting with grading an assignment.",
+  "author": {
+    "name": "Brad Boehmke"
+  },
+  "repository": "https://github.com/bradleyboehmke/brads-canvas-connector",
+  "keywords": ["canvas", "grading", "teaching"]
+}

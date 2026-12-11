@@ -99,7 +99,13 @@ canvas upload bana4080-001 "Lab 1"              # Draft grades, after you confir
 canvas release-grades bana4080-001 "Lab 1"      # every student sees their grade, after you confirm
 ```
 
-Add `--yes` to `upload` or `release-grades` to skip the question once you have already confirmed it elsewhere, as the grading skill does after asking you in chat. With `--yes`, `upload` sends only Draft grades; a change to a grade students can already see is skipped and named, so it still needs your answer in a terminal.
+To write to one student without touching their grade, put the message in a file and use `canvas comment`. It shows the student, the assignment and the whole message, and asks first. On an assignment whose grades wait for a Release, Canvas holds the comment until then; otherwise the student sees it at once.
+
+```bash
+canvas comment bana4080-001 "Lab 1" "Quinn" message.md --dry-run   # STUDENT is part of a name or a Canvas user id
+```
+
+Add `--yes` to `upload`, `release-grades` or `comment` to skip the question once you have already confirmed it elsewhere, as the grading skill does after asking you in chat. With `--yes`, `upload` sends only Draft grades; a change to a grade students can already see is skipped and named, so it still needs your answer in a terminal.
 
 ```text
 $CANVAS_DATA_DIR/26FS/bana4080-001-full/

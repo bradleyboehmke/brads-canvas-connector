@@ -25,10 +25,11 @@ from canvas_connector.grading import (
     keep_grades_as_drafts,
     plan_feedback_upload,
     release_grades,
+    send_comment,
     send_grade,
     write_blank_feedback,
 )
-from canvas_connector.roster import list_groups, list_students
+from canvas_connector.roster import find_student, list_groups, list_students
 from canvas_connector.submissions import download_submissions, student_data_folder
 
 # Errors the user can act on: shown as one clear line, never a traceback.
@@ -400,6 +401,53 @@ def release_grades_command(
         return
     release_grades(context.client, found_assignment)
     click.echo(f"Released grades for {where} to {plural(drafts, 'student')}.")
+
+
+@cli.command()
+@click.argument("course")
+@click.argument("assignment")
+@click.argument("student")
+@click.argument("message", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@term_option
+@click.option("--dry-run", is_flag=True, help="Show the student, the assignment and the message, and send nothing.")
+@click.option("--yes", is_flag=True, help="Send without asking, once you have already confirmed it.")
+@pass_context
+def comment(
+    context: CommandContext,
+    course: str,
+    assignment: str,
+    student: str,
+    message: Path,
+    term: str | None,
+    dry_run: bool,
+    yes: bool,
+) -> None:
+    """Add a comment to one student's submission, leaving the grade as it is.
+
+    STUDENT is the student's Canvas user id or part of their name. MESSAGE is
+    a file holding the comment's text.
+    """
+    text = message.read_text(encoding="utf-8").strip()
+    if not text:
+        raise click.ClickException(f"{message.name} is empty; write the comment in it first.")
+    found_course = context.catalog.resolve_one(course, term)
+    found_assignment = find_assignment(context.client, found_course, assignment)
+    found_student = find_student(context.client, found_course, student)
+    where = f"{found_assignment.name} in {found_course.qualified_name}"
+    seen = (
+        "Canvas holds it until the grades are Released."
+        if found_assignment.post_manually
+        else "The student can see it as soon as it is sent."
+    )
+    click.echo(f"To: {found_student.sortable_name} (Canvas user id {found_student.id})\nOn: {where}\n{seen}\n\n{text}\n")
+    if dry_run:
+        click.echo("Dry run: nothing sent.")
+        return
+    if not yes and not click.confirm(f"Add this comment to {found_student.sortable_name}'s submission"):
+        click.echo("Nothing sent.")
+        return
+    send_comment(context.client, found_course, found_assignment, found_student.id, text)
+    click.echo(f"Commented on {found_student.sortable_name}'s submission for {where}.")
 
 
 @cli.command()

@@ -31,7 +31,7 @@ Using Claude on real student work depends on UC policy on AI tools and student d
 
 6. **Draft every grade.** For each submission, read all of it (every file, notebook outputs, text entries, links, comments), then fill in its Feedback file as written by step 4:
    - each criterion's points, within its range, and a comment naming the specific evidence behind them;
-   - the Overall Feedback, written to the student: what went well, what to fix, one next step;
+   - the Overall Feedback, written to the student in Brad's voice (the brads-voice skill): what went well, what to fix, one next step;
    - `score:` equal to the sum of the criteria's points (with no rubric: the score and Overall Feedback only).
 
    Grade uncertain cases anyway, and log each in the summary's *Open decisions*. A new deduction goes into the *Standard* first, and back into any file already graded. With more than about ten submissions, hand batches to subagents, each given the rubric, the *Standard*, the Feedback file format and its submission folders, then check their files against the *Standard* yourself. Done when every Feedback file is filled in.

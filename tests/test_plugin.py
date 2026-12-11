@@ -56,3 +56,15 @@ def test_every_canvas_command_a_skill_runs_exists_with_its_options(skill: Path) 
         for word in words[2:]:
             if word.startswith("--"):
                 assert word in options, f"{skill.parent.name}: `{line}` uses {word}, which {words[1]} lacks"
+
+
+def test_the_voice_skill_loads_on_its_own_whenever_claude_writes_for_students() -> None:
+    meta = frontmatter(ROOT / "skills" / "brads-voice" / "SKILL.md")
+    assert meta["name"] == "brads-voice"
+    assert "disable-model-invocation" not in meta
+    assert "Canvas" in meta["description"]
+
+
+@pytest.mark.parametrize("skill", SKILLS, ids=lambda p: p.parent.name)
+def test_a_skill_never_writes_the_em_dash_it_tells_claude_to_remove(skill: Path) -> None:
+    assert "—" not in skill.read_text()

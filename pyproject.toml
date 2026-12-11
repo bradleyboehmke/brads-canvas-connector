@@ -8,6 +8,8 @@ dependencies = [
     "click>=8.2",
     "httpx>=0.28",
     "markdown-it-py>=3",
+    "mdit-py-plugins>=0.7.0",
+    "pygments>=2.21.0",
 ]
 
 [project.scripts]
@@ -24,6 +26,7 @@ packages = ["src/canvas_connector"]
 dev = [
     "pytest>=8",
     "mypy>=1.13",
+    "types-pygments>=2.21.0.20261122",
 ]
 
 [tool.pytest.ini_options]

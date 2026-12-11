@@ -5,10 +5,13 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable, Sequence
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import click
 
+from canvas_connector.announcements import Announcement, parse_post_time, post, recipients
 from canvas_connector.assignments import Assignment, Criterion, find_assignment, list_assignments
 from canvas_connector.client import CanvasClient, CanvasError, ConfigError
 from canvas_connector.courses import Course, CourseCatalog
@@ -27,11 +30,12 @@ class ConnectorGroup(click.Group):
 
 
 class CommandContext:
-    """What a command needs: a Canvas client and the Course catalog, each made on first use."""
+    """What a command needs: a Canvas client and the Course catalog, each made on first use, and the time."""
 
-    def __init__(self, client: CanvasClient | None = None) -> None:
+    def __init__(self, client: CanvasClient | None = None, now: datetime | None = None) -> None:
         self._client = client
         self._catalog: CourseCatalog | None = None
+        self.now = now or datetime.now().astimezone()
 
     @property
     def client(self) -> CanvasClient:
@@ -55,7 +59,8 @@ def cli(ctx: click.Context) -> None:
     """Manage UC courses on Canvas."""
     # Tests pass a client in; otherwise it is built from the environment
     # when a command first needs Canvas, so `--help` works without a token.
-    ctx.obj = CommandContext(ctx.ensure_object(dict).get("client"))
+    given = ctx.ensure_object(dict)
+    ctx.obj = CommandContext(given.get("client"), given.get("now"))
 
 
 def term_option(f: Callable[..., Any]) -> Callable[..., Any]:
@@ -219,6 +224,63 @@ def groups(context: CommandContext, course: str, term: str | None, as_json: bool
         click.echo(f"  {group.name}: {members}")
 
 
+@cli.command()
+@click.argument("course")
+@click.option("--title", help="The announcement's title. Default: the file's leading '# ' heading.")
+@click.option("--message", help="The announcement's text, in markdown.")
+@click.option(
+    "--file",
+    "message_file",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="A markdown file holding the announcement.",
+)
+@click.option("--at", "post_at", metavar="WHEN", help="Post later, at a local time such as '2026-12-15 09:00'.")
+@term_option
+@click.option("--dry-run", is_flag=True, help="Show what would be posted where, and post nothing.")
+@pass_context
+def announce(
+    context: CommandContext,
+    course: str,
+    title: str | None,
+    message: str | None,
+    message_file: Path | None,
+    post_at: str | None,
+    term: str | None,
+    dry_run: bool,
+) -> None:
+    """Post an announcement to a Course, or to every Course in an Offering.
+
+    Write the text with --message or in a markdown file with --file. Shows a
+    preview and posts only after you confirm.
+    """
+    if message is not None and message_file is not None:
+        raise click.UsageError("Use --message or --file, not both.")
+    if message_file is not None:
+        message = read_text(message_file)
+    if message is None:
+        raise click.UsageError("Give the announcement's text with --message or --file.")
+    when = parse_post_time(post_at, context.now) if post_at is not None else None
+    announcement = Announcement.from_markdown(message, title, when)
+    audience = recipients(context.client, context.catalog.resolve(course, term))
+    click.echo(f"Announcement: {announcement.title}")
+    click.echo(f"When: {when.strftime('%a %Y-%m-%d %H:%M %Z') if when else 'now'}")
+    click.echo("To:")
+    for r in audience:
+        click.echo(f"  {r.course.short_name} ({r.course.name}): {r.students} students")
+    click.echo("-" * 60)
+    click.echo(announcement.message)
+    click.echo("-" * 60)
+    if dry_run:
+        click.echo("Dry run: nothing posted.")
+        return
+    students = sum(r.students for r in audience)
+    if not click.confirm(f"Post this announcement to {plural(len(audience), 'Course')} ({plural(students, 'student')})?"):
+        click.echo("Nothing posted.")
+        return
+    for done in post(context.client, [r.course for r in audience], announcement):
+        click.echo(f"{'Scheduled for' if when else 'Posted to'} {done.course.short_name}: {done.url}")
+
+
 # --- output helpers --------------------------------------------------------
 
 
@@ -282,6 +344,17 @@ def emit_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> None:
     widths = [max(len(h), *(len(r[i]) for r in rows)) for i, h in enumerate(headers)]
     for row in [list(headers), *rows]:
         click.echo("  " + "  ".join(cell.ljust(w) for cell, w in zip(row, widths)).rstrip())
+
+
+def read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise click.FileError(str(path), exc.strerror) from exc
+
+
+def plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
 def yes_no(flag: bool) -> str:

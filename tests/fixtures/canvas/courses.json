@@ -1,0 +1,11 @@
+[
+  {"id": 101, "name": "(26FS-Full) DATA MINING AND ANALYSIS (001)", "course_code": "2268-1_22BANA4080001", "workflow_state": "available"},
+  {"id": 102, "name": "(26FS-Full) DATA MINING AND ANALYSIS (002)", "course_code": "2268-1_22BANA4080002", "workflow_state": "available"},
+  {"id": 201, "name": "(26FS-1st) DATA WRANGLING (001)", "course_code": "2268-D_22BANA7025001", "workflow_state": "available"},
+  {"id": 202, "name": "(26FS-1st) DATA WRANGLING (002)", "course_code": "2268-D_22BANA7025002", "workflow_state": "available"},
+  {"id": 203, "name": "(26FS-2nd) DATA WRANGLING (002)", "course_code": "2268-E_22BANA7025002", "workflow_state": "available"},
+  {"id": 91, "name": "(26SS-Full) DATA MINING AND ANALYSIS (001)", "course_code": "2261-1_22BANA4080001", "workflow_state": "completed"},
+  {"id": 301, "name": "(27SS-Full) DATA MINING AND ANALYSIS (001)", "course_code": "2271-1_22BANA4080001", "workflow_state": "unpublished"},
+  {"id": 900, "name": "boehmkbc's Sandbox 001", "course_code": "boehmkbc's Sandbox 001", "workflow_state": "unpublished"},
+  {"id": 950, "name": "UC Faculty Resources", "course_code": "FAC-RES", "workflow_state": "available"}
+]

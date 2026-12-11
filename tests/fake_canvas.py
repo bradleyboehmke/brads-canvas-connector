@@ -1,7 +1,8 @@
 """A fake Canvas API: the single test seam.
 
 Routes map a request path (without the /api/v1 prefix) to a saved JSON
-response. A route given as a list of responses is served as paginated pages,
+response; a key such as ``"POST /courses/1/discussion_topics"`` routes one
+method only. A route given as a list of responses is served as paginated pages,
 linked with Canvas-style ``Link: <...>; rel="next"`` headers. Every request
 the client sends is recorded so tests can check what was asked of Canvas.
 """
@@ -38,9 +39,10 @@ class FakeCanvas:
         if self.queued:
             return self.queued.pop(0)
         path = request.url.path.removeprefix("/api/v1")
-        if path not in self.routes:
+        key = f"{request.method} {path}"
+        if key not in self.routes and (request.method != "GET" or path not in self.routes):
             return httpx.Response(404, json={"errors": [{"message": "The specified resource does not exist."}]})
-        body = self.routes[path]
+        body = self.routes.get(key, self.routes.get(path))
         if isinstance(body, Paged):
             page = int(request.url.params.get("page", "1"))
             headers = {}
@@ -63,6 +65,10 @@ class FakeCanvas:
 
     def paths(self) -> list[str]:
         return [r.url.path.removeprefix("/api/v1") for r in self.requests]
+
+    def writes(self) -> list[httpx.Request]:
+        """Every request that could change Canvas."""
+        return [r for r in self.requests if r.method != "GET"]
 
 
 class Paged:

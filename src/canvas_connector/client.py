@@ -64,22 +64,35 @@ class CanvasClient:
 
     def get(self, path: str, params: Mapping[str, Any] | None = None) -> Any:
         """GET one resource and return its JSON."""
-        return self._request(path, params).json()
+        return self._request("GET", path, params=params).json()
+
+    def post(self, path: str, body: Mapping[str, Any]) -> Any:
+        """POST a JSON body and return Canvas's JSON reply."""
+        return self._request("POST", path, body=body).json()
 
     def get_all(self, path: str, params: Mapping[str, Any] | None = None) -> list[Any]:
         """GET a list, following Canvas pagination to the last page."""
         items: list[Any] = []
-        response = self._request(path, {"per_page": 100, **(params or {})})
+        response = self._request("GET", path, params={"per_page": 100, **(params or {})})
         items.extend(response.json())
         while next_link := response.links.get("next"):
-            response = self._request(next_link["url"], None)
+            response = self._request("GET", next_link["url"])
             items.extend(response.json())
         return items
 
-    def _request(self, url: str, params: Mapping[str, Any] | None) -> httpx.Response:
+    def _request(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: Mapping[str, Any] | None = None,
+        body: Mapping[str, Any] | None = None,
+    ) -> httpx.Response:
+        # A rate-limited request was refused before Canvas acted on it, so
+        # retrying is safe for writes too.
         for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
             try:
-                response = self._http.get(url, params=params)
+                response = self._http.request(method, url, params=params, json=body)
             except httpx.HTTPError as exc:
                 raise CanvasError(f"Could not reach Canvas: {exc}") from exc
             if not _is_rate_limited(response):

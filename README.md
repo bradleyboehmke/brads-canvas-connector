@@ -8,7 +8,7 @@ A command-line tool and Claude Code plugin for managing UC courses on Canvas.
 
 Running several UC courses on Canvas, each split into separate sections, means repeating the same clicks every Term: posting announcements to each section, downloading and grading submissions, entering rubric scores and comments one by one, and rebuilding pages and quizzes. This project replaces that with a `canvas` command and Claude Code workflows. They act on a Course or a whole Offering at once, draft rubric-based feedback for review, and push pages and quizzes from the course repos. Nothing is shown to students until it's explicitly Released, and student data stays outside every repository.
 
-This project is being built in stages from the v1 spec in [issue #1](https://github.com/bradleyboehmke/brads-canvas-connector/issues/1). Stage 1, read-only commands with Course name resolution, is done. Announcements, submissions, grading and content push come next.
+This project is being built in stages from the v1 spec in [issue #1](https://github.com/bradleyboehmke/brads-canvas-connector/issues/1). Stage 1 (read-only commands with Course name resolution) and Stage 2 (announcements) are done. Submissions, grading and content push come next.
 
 ## Installation
 
@@ -34,6 +34,14 @@ canvas groups bana4080-001              # groups and their members
 ```
 
 Add `--json` to any of these for machine-readable output.
+
+Announcements go to one Course or every Course in an Offering. Each one shows a preview of the text, the Courses and how many students will see it, then releases it only after you confirm. Write the text inline, or in a markdown file whose leading `# heading` is the title:
+
+```bash
+canvas announce bana4080 --title "Exam 2 moved" --message "Exam 2 is now **Friday**."
+canvas announce bana4080-001 --file week5.md --at "2026-12-15 09:00"   # scheduled, in local time
+canvas announce bana4080 --file week5.md --dry-run                      # preview only, releases nothing
+```
 
 ## Development
 

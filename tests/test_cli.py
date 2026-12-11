@@ -108,7 +108,7 @@ def test_courses_human_output_names_the_term(fake: FakeCanvas) -> None:
 
 
 def test_assignments_lists_what_i_need_to_pick_one(fake: FakeCanvas) -> None:
-    lab, project, discussion = canvas_json(fake, "assignments", "bana4080-002")
+    lab, project, discussion, _reflection = canvas_json(fake, "assignments", "bana4080-002")
     assert lab == {
         "canvas_id": 5001,
         "name": "Lab 1: Exploring Data",
@@ -172,7 +172,7 @@ def test_rubric_human_output_lists_each_criterion_with_its_points(fake: FakeCanv
 def test_assignment_name_matching_several_assignments_is_an_error(fake: FakeCanvas) -> None:
     result = canvas(fake, "rubric", "bana4080-002", "e")
     assert result.exit_code == 1
-    assert "matches 3 assignments" in result.stderr
+    assert "matches 4 assignments" in result.stderr
 
 
 def test_unknown_assignment_is_an_error(fake: FakeCanvas) -> None:

@@ -50,7 +50,7 @@ class Course:
     @property
     def short_name(self) -> str:
         if self.is_sandbox:
-            return _slug(self.name)
+            return slug(self.name)
         return f"{self.offering}-{self.section}"
 
     @property
@@ -177,6 +177,6 @@ def _find_term(*texts: str) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _slug(text: str) -> str:
+def slug(text: str) -> str:
     without_apostrophes = re.sub(r"['’]", "", text.lower())
     return re.sub(r"[^a-z0-9]+", "-", without_apostrophes).strip("-")

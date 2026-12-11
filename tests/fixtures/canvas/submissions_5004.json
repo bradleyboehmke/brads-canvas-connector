@@ -1,0 +1,15 @@
+[
+  {"id": 9101, "user_id": 11, "assignment_id": 5004, "workflow_state": "submitted", "submission_type": "online_text_entry",
+   "submitted_at": "2026-09-18T20:00:00Z", "late": false, "attempt": 1,
+   "user": {"id": 11, "name": "Avery Quinn", "sortable_name": "Quinn, Avery"},
+   "body": "<p>I learned that <strong>tidy data</strong> saves time.</p>"},
+  {"id": 9102, "user_id": 12, "assignment_id": 5004, "workflow_state": "submitted", "submission_type": "online_url",
+   "submitted_at": "2026-09-18T21:00:00Z", "late": false, "attempt": 1,
+   "user": {"id": 12, "name": "Jordan Ellis", "sortable_name": "Ellis, Jordan"},
+   "url": "https://github.com/jellis/reflection"},
+  {"id": 9103, "user_id": 13, "assignment_id": 5004, "workflow_state": "submitted", "submission_type": "media_recording",
+   "submitted_at": "2026-09-18T22:00:00Z", "late": false, "attempt": 1,
+   "user": {"id": 13, "name": "Riley Moss", "sortable_name": "Moss, Riley"},
+   "media_comment": {"media_id": "m-abc", "media_type": "video", "display_name": "reflection.mp4",
+                     "url": "https://canvas.example.edu/users/13/media_download?entryId=m-abc&type=mp4"}}
+]

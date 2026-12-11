@@ -20,5 +20,10 @@
     "id": 5003, "name": "Week 2 Discussion", "points_possible": 5.0,
     "due_at": "2026-09-12T03:59:00Z", "submission_types": ["discussion_topic"],
     "group_category_id": null, "grade_group_students_individually": false, "published": true
+  },
+  {
+    "id": 5004, "name": "Reflection", "points_possible": 10.0,
+    "due_at": "2026-09-19T03:59:00Z", "submission_types": ["online_text_entry", "online_url", "media_recording"],
+    "group_category_id": null, "grade_group_students_individually": false, "published": true
   }
 ]

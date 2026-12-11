@@ -17,6 +17,7 @@ from canvas_connector.assignments import Assignment, Criterion, find_assignment,
 from canvas_connector.client import CanvasClient, CanvasError, ConfigError
 from canvas_connector.courses import Course, CourseCatalog
 from canvas_connector.roster import list_groups, list_students
+from canvas_connector.submissions import download_submissions, student_data_folder
 
 # Errors the user can act on: shown as one clear line, never a traceback.
 USER_ERRORS: tuple[type[Exception], ...] = (ConfigError, CanvasError, LookupError, ValueError)
@@ -292,6 +293,26 @@ def announce(
         return
     for done in release(context.client, [r.course for r in audience], announcement):
         click.echo(f"{'Scheduled for' if when else 'Released to'} {done.course.qualified_name}: {done.url}")
+
+
+@cli.command()
+@click.argument("course")
+@click.argument("assignment")
+@term_option
+@pass_context
+def download(context: CommandContext, course: str, assignment: str, term: str | None) -> None:
+    """Download an assignment's latest submissions into the Student data folder.
+
+    ASSIGNMENT is the assignment's Canvas id, its name, or part of its name.
+    Files go under $CANVAS_DATA_DIR/<term>/<course>/<assignment>/.
+    """
+    root = student_data_folder(os.environ)
+    found_course = context.catalog.resolve_one(course, term)
+    found_assignment = find_assignment(context.client, found_course, assignment)
+    result = download_submissions(context.client, found_course, found_assignment, root, context.now)
+    click.echo(f"Saved {plural(len(result.saved), 'submission')} for {found_assignment.name} to {result.folder}")
+    if result.missing:
+        click.echo(f"Missing ({len(result.missing)}): {'; '.join(s.submitter.name for s in result.missing)}")
 
 
 # --- output helpers --------------------------------------------------------

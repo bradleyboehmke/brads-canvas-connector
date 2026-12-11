@@ -56,6 +56,8 @@ Submissions download into the Student data folder, one folder per student (or pe
 canvas download bana4080-001 "Lab 1"   # run again any time to pick up late submissions
 ```
 
+Files a student attached to a comment on their submission are saved too, as `comment-<name>`. For a quiz, each folder also gets `quiz-answers.md`, holding the latest attempt's answers as plain text, one section per question in quiz order, and any file uploaded as an answer is saved as `question-<n>-<name>`.
+
 ```text
 $CANVAS_DATA_DIR/26FS/bana4080-001-full/lab-1-exploring-data/
 ├── submissions.md            # who submitted when, late or not, submitted links, and who is missing

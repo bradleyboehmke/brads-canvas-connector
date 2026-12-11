@@ -49,9 +49,15 @@ def _section(number: int, question: dict[str, Any], answer: dict[str, Any], uplo
             f"## Question {number}: {plain(str(question.get('question_name') or ''))}",
             f"{kind}, {points:g} of {possible:g} point{'' if possible == 1 else 's'}.",
             asked or "> (no question text)",
-            _answer(question, answer, uploads) or "(no answer)",
+            _escape_headings(_answer(question, answer, uploads)) or "(no answer)",
         ]
     )
+
+
+def _escape_headings(text: str) -> str:
+    """A student's line that starts with '#' kept as text, so the only
+    headings in the file are the questions'."""
+    return re.sub(r"(?m)^#", r"\\#", text)
 
 
 def _answer(question: dict[str, Any], answer: dict[str, Any], uploads: list[str]) -> str:

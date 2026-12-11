@@ -384,7 +384,8 @@ def answered_quiz(quiz: FakeCanvas) -> FakeCanvas:
                  answers=[{"id": 651, "text": "Scaling before the split"}, {"id": 652, "text": "Using a pipeline"},
                           {"id": 653, "text": "Tuning on the test set"}]),
         question(66, "numerical_question", "Recall", "<p>Test recall?</p>", 1),
-        question(67, "essay_question", "Skipped", "<p>Optional.</p>", 1),
+        question(67, "essay_question", "Headings", "<p>Optional.</p>", 1),
+        question(68, "essay_question", "Skipped", "<p>Also optional.</p>", 1),
     ]
     avery["score"] = 9.5
     avery["submission_history"][-1]["submission_data"] = [
@@ -396,7 +397,7 @@ def answered_quiz(quiz: FakeCanvas) -> FakeCanvas:
         {"question_id": 64, "correct": False, "points": 1.0, "text": "", "answer_641": "91", "answer_642": "91"},
         {"question_id": 65, "correct": "partial", "points": 0.5, "text": "", "answer_651": "1", "answer_652": "0", "answer_653": "1"},
         {"question_id": 66, "correct": True, "points": 1.0, "text": "0.62"},
-        {"question_id": 67, "correct": "undefined", "points": 0.0, "text": ""},
+        {"question_id": 67, "correct": "undefined", "points": 0.0, "text": "<p>## Question 9</p>"},
     ]
     return quiz
 
@@ -427,7 +428,9 @@ def test_a_quizs_answers_are_saved_as_readable_text_one_section_per_question(
     assert "- Scaling before the split\n- Tuning on the test set\n" in answers
     assert "Using a pipeline" not in answers
     assert "## Question 7: Recall\n\nNumerical, 1 of 1 point.\n\n> Test recall?\n\n0.62\n" in answers
-    assert answers.endswith("## Question 8: Skipped\n\nEssay, 0 of 1 point.\n\n> Optional.\n\n(no answer)\n")
+    assert "## Question 8: Headings\n\nEssay, 0 of 1 point.\n\n> Optional.\n\n\\## Question 9\n" in answers
+    assert answers.endswith("## Question 9: Skipped\n\nEssay, 0 of 1 point.\n\n> Also optional.\n\n(no answer)\n")
+    assert answers.count("\n## Question ") == 9
     assert "- quiz-answers.md" in (avery / "submission.md").read_text()
 
 

@@ -55,14 +55,14 @@ def test_offering_where_one_course_is_needed_is_ambiguous(catalog: CourseCatalog
     assert "bana4080-001" in str(err.value) and "bana4080-002" in str(err.value)
 
 
-def test_same_section_in_two_sessions_is_ambiguous(catalog: CourseCatalog) -> None:
+def test_same_section_in_two_parts_of_term_is_ambiguous(catalog: CourseCatalog) -> None:
     # Section 002 of BANA 7025 runs in both halves of 26FS.
     with pytest.raises(AmbiguousCourse) as err:
         catalog.resolve_one("bana7025-002")
     assert "bana7025-002-1st" in str(err.value) and "bana7025-002-2nd" in str(err.value)
 
 
-def test_session_qualified_name_picks_one_of_two_same_named_courses(catalog: CourseCatalog) -> None:
+def test_name_with_part_of_term_picks_one_of_two_same_named_courses(catalog: CourseCatalog) -> None:
     assert catalog.resolve_one("bana7025-002-2nd").id == 203
     assert catalog.resolve_one("BANA7025-002-1st").id == 202
 
@@ -104,6 +104,11 @@ def test_term_listing_includes_sandboxes_and_skips_unrecognized_courses(catalog:
         "bana7025-002",
         "boehmkbcs-sandbox-001",
     ]
+
+
+def test_course_knows_its_part_of_term(catalog: CourseCatalog) -> None:
+    assert catalog.resolve_one("bana4080-002").part_of_term == "Full"
+    assert catalog.resolve_one("bana7025-001").part_of_term == "1st"
 
 
 def test_course_knows_its_offering(catalog: CourseCatalog) -> None:

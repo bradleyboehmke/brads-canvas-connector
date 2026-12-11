@@ -83,9 +83,9 @@ def courses(context: CommandContext, term: str | None, as_json: bool) -> None:
         return
     click.echo(f"Courses in {term}:")
     emit_table(
-        ["NAME", "OFFERING", "SESSION", "PUBLISHED", "CANVAS ID", "TITLE"],
+        ["NAME", "OFFERING", "PART OF TERM", "PUBLISHED", "CANVAS ID", "TITLE"],
         [
-            [c.short_name, c.offering or "(sandbox)", c.session, yes_no(c.published), str(c.id), c.name]
+            [c.short_name, c.offering or "(sandbox)", c.part_of_term or "-", yes_no(c.published), str(c.id), c.name]
             for c in found
         ],
     )
@@ -263,7 +263,7 @@ def course_json(c: Course) -> dict[str, Any]:
         "offering": c.offering,
         "section": c.section,
         "term": c.term,
-        "session": "" if c.is_sandbox else c.session,
+        "part_of_term": c.part_of_term,
         "published": c.published,
         "sandbox": c.is_sandbox,
         "canvas_id": c.id,

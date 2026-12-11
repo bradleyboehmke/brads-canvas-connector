@@ -75,13 +75,13 @@ def test_read_commands_never_write_to_canvas(fake: FakeCanvas) -> None:
 
 def test_courses_lists_the_default_terms_courses_with_their_offerings(fake: FakeCanvas) -> None:
     courses = canvas_json(fake, "courses")
-    assert [(c["name"], c["offering"], c["session"]) for c in courses] == [
-        ("bana4080-001", "bana4080", "26FS-Full"),
-        ("bana4080-002", "bana4080", "26FS-Full"),
-        ("bana7025-001", "bana7025", "26FS-1st"),
-        ("bana7025-002", "bana7025", "26FS-1st"),
-        ("bana7025-002", "bana7025", "26FS-2nd"),
-        ("boehmkbcs-sandbox-001", None, ""),
+    assert [(c["name"], c["offering"], c["part_of_term"]) for c in courses] == [
+        ("bana4080-001", "bana4080", "Full"),
+        ("bana4080-002", "bana4080", "Full"),
+        ("bana7025-001", "bana7025", "1st"),
+        ("bana7025-002", "bana7025", "1st"),
+        ("bana7025-002", "bana7025", "2nd"),
+        ("boehmkbcs-sandbox-001", None, None),
     ]
     assert courses[-1]["sandbox"] is True
 
@@ -99,6 +99,7 @@ def test_courses_human_output_names_the_term(fake: FakeCanvas) -> None:
     result = canvas(fake, "courses")
     assert result.exit_code == 0
     assert "26FS" in result.stdout
+    assert "PART OF TERM" in result.stdout
     assert "bana4080-002" in result.stdout
     assert "(26FS-Full) DATA MINING AND ANALYSIS (002)" in result.stdout
 

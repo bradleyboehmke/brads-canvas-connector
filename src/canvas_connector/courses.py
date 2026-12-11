@@ -1,7 +1,7 @@
 """The Course resolver: turns short names like ``bana4080-001`` into Canvas Courses.
 
-A Course's Term comes from the tag at the start of its Canvas name, e.g.
-``(26FS-Full) DATA MINING AND ANALYSIS (002)``. Its course number and section
+A Course's Term and Part of term come from the tag at the start of its Canvas
+name, e.g. ``(26FS-Full) DATA MINING AND ANALYSIS (002)``. Its course number and section
 come from the end of its course code, e.g. ``2268-1_22BANA4080002``. A Course
 whose name or code contains "sandbox" is a Sandbox, named by its title.
 Courses that fit neither pattern are ignored.
@@ -18,10 +18,9 @@ from canvas_connector.client import CanvasClient
 SEASON_ORDER = {"SS": 1, "SU": 2, "FS": 3}
 _TERM = r"\d{2}(?:FS|SS|SU)"
 _TERM_RE = re.compile(rf"^{_TERM}$", re.IGNORECASE)
-_NAME_TAG_RE = re.compile(rf"\(({_TERM})(?:-[A-Za-z0-9]+)?\)", re.IGNORECASE)
+_NAME_TAG_RE = re.compile(rf"\(({_TERM})(?:-([A-Za-z0-9]+))?\)", re.IGNORECASE)
 _ANY_TERM_RE = re.compile(rf"(?<![0-9A-Za-z])({_TERM})(?![0-9A-Za-z])", re.IGNORECASE)
 _NUMBER_RE = re.compile(r"([A-Za-z]{2,5})[\s_-]*(\d{4})[\s_-]*(\d{3})(?!\d)")
-_SESSION_TAG_RE = re.compile(r"^\(([^)]*)\)")
 
 
 class ResolutionError(LookupError):
@@ -43,6 +42,7 @@ class Course:
     course_code: str
     published: bool
     term: str | None = None
+    part_of_term: str | None = None  # e.g. "Full", "1st", "2nd"
     offering: str | None = None  # e.g. "bana4080"
     section: str | None = None  # e.g. "002"
     is_sandbox: bool = False
@@ -55,18 +55,11 @@ class Course:
 
     @property
     def qualified_name(self) -> str:
-        """The short name plus the session, e.g. "bana7025-002-2nd", to tell apart
-        Courses that share a name in one Term."""
-        _, _, part = self.session.partition("-")
-        if self.is_sandbox or not part:
+        """The short name plus the Part of term, e.g. "bana7025-002-2nd", to tell
+        apart Courses that share a name in one Term."""
+        if self.part_of_term is None:
             return self.short_name
-        return f"{self.short_name}-{part.lower()}"
-
-    @property
-    def session(self) -> str:
-        """The tag Canvas shows before the title, e.g. "26FS-1st"."""
-        match = _SESSION_TAG_RE.match(self.name)
-        return match.group(1) if match else (self.term or "")
+        return f"{self.short_name}-{self.part_of_term.lower()}"
 
     def describe(self) -> str:
         return f"{self.qualified_name} (Canvas id {self.id}): {self.name}"
@@ -81,12 +74,21 @@ def parse_course(raw: dict[str, Any]) -> Course | None:
     published = raw.get("workflow_state") in ("available", "completed")
     if "sandbox" in f"{name} {code}".lower():
         return Course(course_id, name, code, published, is_sandbox=True)
-    term = _find_term(name, code, sis_id)
+    term, part_of_term = _find_term(name, code, sis_id)
     number = _NUMBER_RE.search(code) or _NUMBER_RE.search(sis_id)
     if term is None or number is None:
         return None
     subject, digits, section = number.groups()
-    return Course(course_id, name, code, published, term=term, offering=f"{subject.lower()}{digits}", section=section)
+    return Course(
+        course_id,
+        name,
+        code,
+        published,
+        term=term,
+        part_of_term=part_of_term,
+        offering=f"{subject.lower()}{digits}",
+        section=section,
+    )
 
 
 def normalize_term(term: str) -> str:
@@ -129,7 +131,7 @@ class CourseCatalog:
         term = self.term_or_default(term)
         in_term = sorted(
             (c for c in self._courses if c.term == term),
-            key=lambda c: (c.short_name, c.session, c.id),
+            key=lambda c: (c.short_name, c.part_of_term or "", c.id),
         )
         sandboxes = sorted((c for c in self._courses if c.is_sandbox), key=lambda c: c.short_name)
         return in_term + sandboxes
@@ -164,14 +166,15 @@ class CourseCatalog:
         return normalize_term(term) if term else self.default_term()
 
 
-def _find_term(*texts: str) -> str | None:
+def _find_term(*texts: str) -> tuple[str | None, str | None]:
+    """The Term and Part of term, preferring a tag like "(26FS-1st)"."""
     for text in texts:
         if match := _NAME_TAG_RE.search(text):
-            return match.group(1).upper()
+            return match.group(1).upper(), match.group(2)
     for text in texts:
         if match := _ANY_TERM_RE.search(text):
-            return match.group(1).upper()
-    return None
+            return match.group(1).upper(), None
+    return None, None
 
 
 def _slug(text: str) -> str:

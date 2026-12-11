@@ -8,6 +8,10 @@ The vocabulary for managing Brad's UC courses on Canvas: what the connector acts
 A UC academic term, written as its short code (e.g., `26FS` for Fall 2026, `27SS` for Spring 2027).
 _Avoid_: Semester, session
 
+**Part of term**:
+The portion of a Term a Course runs in: the full Term (`Full`) or its first or second half (`1st`, `2nd`). One section can run in more than one part of the same Term, as separate Courses.
+_Avoid_: Session, half, block
+
 **Course**:
 One Canvas course: a single section of a UC course in a single Term (e.g., 26FS BANA 4080 section 001).
 _Avoid_: Class, course shell, section (as a synonym)

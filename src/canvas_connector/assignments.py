@@ -39,6 +39,7 @@ class Assignment:
     graded_individually: bool
     published: bool
     rubric: list[Criterion]
+    post_manually: bool = False  # new grades stay Drafts until Released
 
     @property
     def graded_as_group(self) -> bool:
@@ -90,6 +91,7 @@ def _parse(raw: dict[str, Any]) -> Assignment:
         graded_individually=bool(raw.get("grade_group_students_individually", False)),
         published=bool(raw.get("published", False)),
         rubric=[_criterion(c) for c in raw.get("rubric") or []],
+        post_manually=bool(raw.get("post_manually", False)),
     )
 
 

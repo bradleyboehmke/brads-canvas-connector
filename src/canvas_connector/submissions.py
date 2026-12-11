@@ -117,8 +117,12 @@ def refuse_inside_repo(folder: Path) -> None:
             )
 
 
+def course_folder(root: Path, course: Course) -> Path:
+    return root / (course.term or "sandbox") / course.qualified_name
+
+
 def assignment_folder(root: Path, course: Course, assignment: Assignment) -> Path:
-    return root / (course.term or "sandbox") / course.qualified_name / slug(assignment.name)
+    return course_folder(root, course) / slug(assignment.name)
 
 
 def download_submissions(
@@ -127,15 +131,7 @@ def download_submissions(
     """Save each student's latest submission and an index of who submitted
     and who is missing. ``now`` stamps the index and sets the time zone."""
     folder = assignment_folder(root, course, assignment)
-    raw = client.get_all(
-        f"/courses/{course.id}/assignments/{assignment.id}/submissions", {"include[]": ["user", "group", "submission_comments"]}
-    )
-    found = _with_folders(
-        sorted(
-            _one_per_submitter(raw, now.tzinfo, by_group=assignment.graded_as_group),
-            key=lambda s: (s.submitter.name.lower(), s.submitter.canvas_id),
-        )
-    )
+    found = list_submissions(client, course, assignment, now.tzinfo)
     result = SavedSubmissions(
         folder,
         saved=[s for s in found if s.submitted_at is not None],
@@ -145,6 +141,23 @@ def download_submissions(
         _save(client, folder / "submissions", submission)
     (folder / "submissions.md").write_text(_index(result, course, assignment, now), encoding="utf-8")
     return result
+
+
+def list_submissions(
+    client: CanvasClient, course: Course, assignment: Assignment, zone: tzinfo | None
+) -> list[Submission]:
+    """Each student's or group's latest submission, submitted or not, in name
+    order, each with its folder name under ``submissions/``."""
+    raw = client.get_all(
+        f"/courses/{course.id}/assignments/{assignment.id}/submissions",
+        {"include[]": ["user", "group", "submission_comments"]},
+    )
+    return _with_folders(
+        sorted(
+            _one_per_submitter(raw, zone, by_group=assignment.graded_as_group),
+            key=lambda s: (s.submitter.name.lower(), s.submitter.canvas_id),
+        )
+    )
 
 
 def _index(result: SavedSubmissions, course: Course, assignment: Assignment, now: datetime) -> str:

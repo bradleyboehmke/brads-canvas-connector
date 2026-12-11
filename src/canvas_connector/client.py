@@ -45,6 +45,7 @@ class CanvasClient:
             timeout=30.0,
         )
         self._sleep = sleep
+        self._graphql_url = base_url.rstrip("/") + "/api/graphql"
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str]) -> CanvasClient:
@@ -69,6 +70,18 @@ class CanvasClient:
     def post(self, path: str, body: Mapping[str, Any]) -> Any:
         """POST a JSON body and return Canvas's JSON reply."""
         return self._request("POST", path, body=body).json()
+
+    def put(self, path: str, body: Mapping[str, Any]) -> Any:
+        """PUT a JSON body and return Canvas's JSON reply."""
+        return self._request("PUT", path, body=body).json()
+
+    def graphql(self, query: str, variables: Mapping[str, Any]) -> dict[str, Any]:
+        """Run a Canvas GraphQL query or mutation and return its ``data``."""
+        reply = self._request("POST", self._graphql_url, body={"query": query, "variables": dict(variables)}).json()
+        if reply.get("errors"):
+            raise CanvasError(f"Canvas refused the request: {error_messages(reply['errors'])}")
+        data: dict[str, Any] = reply.get("data") or {}
+        return data
 
     def download(self, url: str) -> bytes:
         """GET a file's bytes, such as a submission's attachment, following
@@ -130,9 +143,13 @@ def _error_message(response: httpx.Response) -> str:
     if isinstance(body, dict):
         errors = body.get("errors")
         if isinstance(errors, list) and errors:
-            return "; ".join(str(e.get("message", e)) if isinstance(e, dict) else str(e) for e in errors)
+            return error_messages(errors)
         if isinstance(errors, dict):
             return str(errors)
         if "message" in body:
             return str(body["message"])
     return response.text.strip()
+
+
+def error_messages(errors: list[Any]) -> str:
+    return "; ".join(str(e.get("message", e)) if isinstance(e, dict) else str(e) for e in errors)

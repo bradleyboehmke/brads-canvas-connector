@@ -8,7 +8,7 @@ A command-line tool and Claude Code plugin for managing UC courses on Canvas.
 
 Running several UC courses on Canvas, each split into separate sections, means repeating the same clicks every Term: posting announcements to each section, downloading and grading submissions, entering rubric scores and comments one by one, and rebuilding pages and quizzes. This project replaces that with a `canvas` command and Claude Code workflows. They act on a Course or a whole Offering at once, draft rubric-based feedback for review, and push pages and quizzes from the course repos. Nothing is shown to students until it's explicitly Released, and student data stays outside every repository.
 
-This project is being built in stages from the v1 spec in [issue #1](https://github.com/bradleyboehmke/brads-canvas-connector/issues/1). Stage 1 (read-only commands with Course name resolution), Stage 2 (announcements) and Stage 3 (downloading submissions) are done. Grading and content push come next.
+This project is being built in stages from the v1 spec in [issue #1](https://github.com/bradleyboehmke/brads-canvas-connector/issues/1). Stage 1 (read-only commands with Course name resolution), Stage 2 (announcements), Stage 3 (downloading submissions) and Stage 4 (grades: Feedback files, upload, Release and CSV) are done. The Claude Code grading skill and content push come next.
 
 ## Installation
 
@@ -18,7 +18,7 @@ Install it as a global command with `uv`:
 uv tool install git+https://github.com/bradleyboehmke/brads-canvas-connector
 ```
 
-It reads your Canvas personal access token and Canvas address from the `CANVAS_API_TOKEN` and `CANVAS_BASE_URL` environment variables. Downloaded submissions go in the Student data folder named by `CANVAS_DATA_DIR`, which must be outside every git repository ([ADR 0001](docs/adr/0001-student-data-outside-repos.md)); the connector refuses a folder inside one.
+It reads your Canvas personal access token and Canvas address from the `CANVAS_API_TOKEN` and `CANVAS_BASE_URL` environment variables. Downloaded submissions, Feedback files and gradebooks go in the Student data folder named by `CANVAS_DATA_DIR`, which must be outside every git repository ([ADR 0001](docs/adr/0001-student-data-outside-repos.md)); the connector refuses a folder inside one.
 
 ## Usage
 
@@ -56,6 +56,58 @@ $CANVAS_DATA_DIR/26FS/bana4080-001-full/lab-1-exploring-data/
     └── quinn-avery/
         ├── submission.md     # label, any text entry, link, media link or discussion posts, and comments
         └── lab1.ipynb        # submitted files, under their own names
+```
+
+Grading runs through Feedback files, one per student (or group), next to the submissions. `canvas feedback` starts a blank one per submission from the rubric; fill in the score, each criterion's points and comments, and the overall feedback:
+
+```markdown
+---
+assignment: Lab 1: Exploring Data
+student: Quinn, Avery
+canvas_user_id: 11
+score: 17.5
+---
+
+# Quinn, Avery                  <- anything before the first ## heading is not uploaded
+
+## Code runs (10/10)            <- rubric points and comments for this criterion
+
+Runs cleanly.
+
+## Interpretation (7.5/10)
+
+Say what the spread means.
+
+## Overall Feedback             <- one submission comment, with any sections after it
+
+Solid first lab.
+```
+
+`canvas upload` checks every Feedback file against the rubric (each criterion present once, points in range, the score equal to their sum) and uploads nothing if any file has a problem, listing them all. Grades go up as Drafts: the assignment is set to post grades manually, so students see nothing, comments included, until you Release. Running it again only sends what changed, and a change to a grade students can already see asks for its own confirmation. An edited Overall Feedback goes up as a new comment and the earlier one stays; the preview says so, and you can delete the old one in SpeedGrader before you Release. A `grading-summary.md` or any other file outside `feedback/` is never uploaded.
+
+```bash
+canvas feedback bana4080-001 "Lab 1"           # blank Feedback files; never replaces an existing one
+canvas upload bana4080-001 "Lab 1" --dry-run    # each score and comment, uploads nothing
+canvas upload bana4080-001 "Lab 1"              # Draft grades, after you confirm
+canvas release-grades bana4080-001 "Lab 1"      # every student sees their grade, after you confirm
+```
+
+```text
+$CANVAS_DATA_DIR/26FS/bana4080-001-full/
+├── gradebook.csv                 # canvas gradebook
+└── lab-1-exploring-data/
+    ├── submissions.md
+    ├── submissions/
+    ├── grading-summary.md        # your private notes; never uploaded
+    └── feedback/
+        └── quinn-avery.md        # one Feedback file per student or group
+```
+
+Gradebooks download as CSV, one per Course (an Offering gives one per section). Scores from outside Canvas upload from a CSV with `login_id` and `score` columns; a row that matches no student stops the whole upload, and the grades stay Drafts until Released:
+
+```bash
+canvas gradebook bana4080                                      # every section's gradebook.csv
+canvas upload-scores bana4080-001 "Participation" scores.csv   # add --dry-run to check first
 ```
 
 ## Development

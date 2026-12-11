@@ -16,6 +16,17 @@ from canvas_connector.announcements import Announcement, parse_post_time, recipi
 from canvas_connector.assignments import Assignment, Criterion, find_assignment, list_assignments
 from canvas_connector.client import CanvasClient, CanvasError, ConfigError
 from canvas_connector.courses import Course, CourseCatalog
+from canvas_connector.gradebook import download_gradebook, plan_score_upload
+from canvas_connector.grading import (
+    PlannedGrade,
+    draft_grade_count,
+    format_score,
+    keep_grades_as_drafts,
+    plan_feedback_upload,
+    release_grades,
+    send_grade,
+    write_blank_feedback,
+)
 from canvas_connector.roster import list_groups, list_students
 from canvas_connector.submissions import download_submissions, student_data_folder
 
@@ -315,6 +326,178 @@ def download(context: CommandContext, course: str, assignment: str, term: str | 
         click.echo(f"Missing ({len(result.missing)}): {'; '.join(s.submitter.name for s in result.missing)}")
 
 
+@cli.command()
+@click.argument("course")
+@click.argument("assignment")
+@term_option
+@pass_context
+def feedback(context: CommandContext, course: str, assignment: str, term: str | None) -> None:
+    """Write a blank Feedback file for each submission, following the rubric.
+
+    Files go under $CANVAS_DATA_DIR/<term>/<course>/<assignment>/feedback/,
+    one per student or group. An existing Feedback file is never replaced.
+    """
+    root = student_data_folder(os.environ)
+    found_course = context.catalog.resolve_one(course, term)
+    found_assignment = find_assignment(context.client, found_course, assignment)
+    result = write_blank_feedback(context.client, found_course, found_assignment, root)
+    click.echo(f"Wrote {plural(len(result.written), 'Feedback file')} for {found_assignment.name} to {result.folder}")
+    if result.kept:
+        click.echo(f"Kept {plural(len(result.kept), 'existing Feedback file')} as they were.")
+
+
+@cli.command()
+@click.argument("course")
+@click.argument("assignment")
+@term_option
+@click.option("--dry-run", is_flag=True, help="Show each score and comment, and upload nothing.")
+@pass_context
+def upload(context: CommandContext, course: str, assignment: str, term: str | None, dry_run: bool) -> None:
+    """Upload an assignment's Feedback files as Draft grades.
+
+    Every Feedback file is checked against the rubric first; any problem stops
+    the whole upload. Students see nothing until you Release the grades with
+    `canvas release-grades`.
+    """
+    root = student_data_folder(os.environ)
+    found_course = context.catalog.resolve_one(course, term)
+    found_assignment = find_assignment(context.client, found_course, assignment)
+    planned = plan_feedback_upload(context.client, found_course, found_assignment, root)
+    confirm_and_send(context, found_course, found_assignment, planned, dry_run)
+
+
+@cli.command("release-grades")
+@click.argument("course")
+@click.argument("assignment")
+@term_option
+@click.option("--dry-run", is_flag=True, help="Show how many students would see their grade, and Release nothing.")
+@pass_context
+def release_grades_command(
+    context: CommandContext, course: str, assignment: str, term: str | None, dry_run: bool
+) -> None:
+    """Release an assignment's Draft grades, so every student sees theirs at once."""
+    found_course = context.catalog.resolve_one(course, term)
+    found_assignment = find_assignment(context.client, found_course, assignment)
+    drafts = draft_grade_count(context.client, found_course, found_assignment)
+    where = f"{found_assignment.name} in {found_course.qualified_name}"
+    if not drafts:
+        click.echo(f"No Draft grades to Release for {where}.")
+        return
+    if dry_run:
+        click.echo(f"Dry run: releasing {where}, {plural(drafts, 'student')} would see their grade. Nothing released.")
+        return
+    if not click.confirm(f"Release grades for {where}? {plural(drafts, 'student')} will see their grade"):
+        click.echo("Nothing released.")
+        return
+    release_grades(context.client, found_assignment)
+    click.echo(f"Released grades for {where} to {plural(drafts, 'student')}.")
+
+
+@cli.command()
+@click.argument("course")
+@term_option
+@pass_context
+def gradebook(context: CommandContext, course: str, term: str | None) -> None:
+    """Save a Course's gradebook as CSV, or one per Course for an Offering.
+
+    Each goes to $CANVAS_DATA_DIR/<term>/<course>/gradebook.csv.
+    """
+    root = student_data_folder(os.environ)
+    for found in context.catalog.resolve(course, term):
+        path = download_gradebook(context.client, found, root)
+        click.echo(f"Saved the gradebook for {found.qualified_name} to {path}")
+
+
+@cli.command("upload-scores")
+@click.argument("course")
+@click.argument("assignment")
+@click.argument("scores", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@term_option
+@click.option("--dry-run", is_flag=True, help="Show each student's score, and upload nothing.")
+@pass_context
+def upload_scores(
+    context: CommandContext, course: str, assignment: str, scores: Path, term: str | None, dry_run: bool
+) -> None:
+    """Upload one assignment's scores from a CSV as Draft grades.
+
+    SCORES is a CSV with login_id and score columns. Any row that matches no
+    student stops the whole upload. Students see nothing until you Release the grades.
+    """
+    found_course = context.catalog.resolve_one(course, term)
+    found_assignment = find_assignment(context.client, found_course, assignment)
+    planned = plan_score_upload(context.client, found_course, found_assignment, scores)
+    for row in planned.skipped:
+        click.echo(f"Skipped {row}: no score")
+    confirm_and_send(context, found_course, found_assignment, planned.planned, dry_run)
+
+
+def confirm_and_send(
+    context: CommandContext, course: Course, assignment: Assignment, planned: list[PlannedGrade], dry_run: bool
+) -> None:
+    """Show the grades, then send them as Drafts once confirmed. A
+    change to a grade students can already see is confirmed one by one."""
+    points = format_points(assignment.points_possible)
+    click.echo(f"Grades for {assignment.name} in {course.qualified_name}:")
+    for p in planned:
+        click.echo(f"  {p.grade.name}: {format_score(p.grade.score)} / {points} ({grade_status(p)})")
+        if dry_run:
+            for c in p.grade.rubric:
+                click.echo(f"    {c.criterion.description}: {format_score(c.points)} / {format_score(c.criterion.points)}")
+                if c.comments:
+                    click.echo(indent(c.comments, 6))
+            if p.adds_comment:
+                click.echo("    Comment:")
+                click.echo(indent(p.grade.comment, 6))
+    drafts = [p for p in planned if p.changed and not p.released]
+    regrades = [p for p in planned if p.is_regrade]
+    if not drafts and not regrades:
+        click.echo("Nothing to upload: every grade already matches Canvas.")
+        return
+    if dry_run:
+        click.echo("Dry run: nothing uploaded.")
+        return
+    students = sum(p.grade.student_count for p in drafts)
+    if drafts and not click.confirm(
+        f"Upload {plural(len(drafts), 'Draft grade')} to {course.qualified_name} "
+        f"({plural(students, 'student')})? Students see nothing until you Release them."
+    ):
+        click.echo("Nothing uploaded.")
+        return
+    approved = [
+        p
+        for p in regrades
+        if click.confirm(
+            f"{p.grade.name}'s grade in {course.qualified_name} is already Released. Change it from "
+            f"{format_points(p.old_score)} to {format_score(p.grade.score)} "
+            f"({plural(p.grade.student_count, 'student')} can see it)?"
+        )
+    ]
+    if not drafts and not approved:
+        click.echo("Nothing uploaded.")
+        return
+    keep_grades_as_drafts(context.client, assignment)
+    for p in [*drafts, *approved]:
+        send_grade(context.client, course, assignment, p)
+    click.echo(
+        f"Uploaded {plural(len(drafts), 'Draft grade')} "
+        f"and {plural(len(approved), 'change')} to Released grades."
+    )
+    if drafts:
+        click.echo(f"Check them in SpeedGrader, then run `canvas release-grades {course.short_name} {assignment.id}`.")
+
+
+def grade_status(p: PlannedGrade) -> str:
+    if not p.changed:
+        return "unchanged"
+    if p.released:
+        status = f"Released, was {format_points(p.old_score)}"
+    else:
+        status = "new" if p.old_score is None else f"Draft, was {format_points(p.old_score)}"
+    if p.adds_comment and p.earlier_comments:
+        status += f"; adds a new comment, {plural(p.earlier_comments, 'earlier comment')} stay"
+    return status
+
+
 # --- output helpers --------------------------------------------------------
 
 
@@ -378,6 +561,10 @@ def emit_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> None:
     widths = [max(len(h), *(len(r[i]) for r in rows)) for i, h in enumerate(headers)]
     for row in [list(headers), *rows]:
         click.echo("  " + "  ".join(cell.ljust(w) for cell, w in zip(row, widths)).rstrip())
+
+
+def indent(text: str, spaces: int) -> str:
+    return "\n".join(" " * spaces + line if line else "" for line in text.splitlines())
 
 
 def read_text(path: Path) -> str:

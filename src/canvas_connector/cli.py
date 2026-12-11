@@ -437,7 +437,7 @@ def upload_scores(
     planned = plan_score_upload(context.client, found_course, found_assignment, scores)
     for row in planned.skipped:
         click.echo(f"Skipped {row}: no score")
-    confirm_and_send(context, found_course, found_assignment, planned.planned, dry_run)
+    confirm_and_send(context, found_course, found_assignment, planned.planned, dry_run, yes=False)
 
 
 @cli.command()
@@ -564,7 +564,7 @@ def confirm_and_send(
     assignment: Assignment,
     planned: list[PlannedGrade],
     dry_run: bool,
-    yes: bool = False,
+    yes: bool,
 ) -> None:
     """Show the grades, then send them as Drafts once confirmed. A
     change to a grade students can already see is confirmed one by one;
@@ -586,10 +586,15 @@ def confirm_and_send(
     if not drafts and not regrades:
         click.echo("Nothing to upload: every grade already matches Canvas.")
         return
+    students = sum(p.grade.student_count for p in drafts)
     if dry_run:
+        if drafts:
+            click.echo(
+                f"Would upload {plural(len(drafts), 'Draft grade')} to {course.qualified_name} "
+                f"({plural(students, 'student')})."
+            )
         click.echo("Dry run: nothing uploaded.")
         return
-    students = sum(p.grade.student_count for p in drafts)
     if drafts and not yes and not click.confirm(
         f"Upload {plural(len(drafts), 'Draft grade')} to {course.qualified_name} "
         f"({plural(students, 'student')})? Students see nothing until you Release them."
@@ -597,11 +602,12 @@ def confirm_and_send(
         click.echo("Nothing uploaded.")
         return
     if yes:
+        term_flag = f" --term {course.term}" if course.term else ""
         for p in regrades:
             click.echo(
                 f"Skipped {p.grade.name}'s Released grade ({format_points(p.old_score)} to "
-                f"{format_score(p.grade.score)}): run `canvas upload {course.short_name} {assignment.id}` "
-                "without --yes to confirm it."
+                f"{format_score(p.grade.score)}): run `canvas upload {course.short_name} {assignment.id}"
+                f"{term_flag}` without --yes to confirm it."
             )
         regrades = []
     approved = [

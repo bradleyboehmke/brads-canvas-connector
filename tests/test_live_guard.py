@@ -23,3 +23,11 @@ def test_a_sandbox_with_a_student_is_refused() -> None:
 def test_a_sandbox_with_no_students_is_used() -> None:
     fake = FakeCanvas({"/courses": saved("courses"), "/courses/900/users": []})
     assert safe_sandbox(fake.client(), "boehmkbcs-sandbox-001").id == 900
+
+
+def test_students_in_any_enrollment_state_count() -> None:
+    fake = FakeCanvas({"/courses": saved("courses"), "/courses/900/users": []})
+    safe_sandbox(fake.client(), "boehmkbcs-sandbox-001")
+    (asked,) = [r for r in fake.requests if r.url.path.endswith("/courses/900/users")]
+    states = set(asked.url.params.get_list("enrollment_state[]"))
+    assert {"active", "invited", "inactive", "completed", "rejected"} <= states

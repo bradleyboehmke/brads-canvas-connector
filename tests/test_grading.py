@@ -273,6 +273,14 @@ def test_a_group_grade_is_uploaded_once_with_a_comment_for_the_whole_group(gradi
     ]
 
 
+def test_a_group_upload_dry_run_says_how_many_students_the_grades_reach(grading: FakeCanvas, data_dir: Path) -> None:
+    write_feedback(data_dir, "team-1.md", TEAM, "team-project-proposal")
+    result = run(grading, data_dir, "upload", "bana4080-002", "Team Project", "--dry-run")
+    assert result.exit_code == 0, result.output
+    assert "Would upload 1 Draft grade to bana4080-002-full (2 students)." in result.stdout
+    assert grading.writes() == []
+
+
 def test_a_group_assignment_refuses_a_per_student_feedback_file(grading: FakeCanvas, data_dir: Path) -> None:
     write_feedback(
         data_dir, "quinn-avery.md", TEAM.replace("group: Team 1\ncanvas_group_id: 401", "canvas_user_id: 11"),
@@ -366,7 +374,7 @@ def test_upload_with_yes_leaves_a_released_grade_unchanged_and_says_so(grading: 
     assert result.exit_code == 0, result.output
     assert grading.writes() == []
     assert "Skipped Quinn, Avery's Released grade (15 to 17.5)" in result.stdout
-    assert "run `canvas upload bana4080-002 5001` without --yes to confirm it" in result.stdout
+    assert "run `canvas upload bana4080-002 5001 --term 26FS` without --yes to confirm it" in result.stdout
 
 
 def test_an_assignment_that_already_hides_grades_is_left_as_it_is(grading: FakeCanvas, data_dir: Path) -> None:

@@ -332,7 +332,7 @@ def test_files_uploaded_as_quiz_answers_are_saved_under_their_question_number(qu
     assert "- question-3-predictions.csv" in (avery / "submission.md").read_text()
     assert "/files/8009" not in quiz.paths()  # an earlier attempt's upload
     jordan = avery.parent / "ellis-jordan"
-    assert [p.name for p in jordan.iterdir()] == ["submission.md"]
+    assert sorted(p.name for p in jordan.iterdir()) == ["quiz-answers.md", "submission.md"]
     assert quiz.writes() == []
 
 
@@ -361,3 +361,76 @@ def test_a_file_on_a_group_comment_is_saved_once(grouped: FakeCanvas, data_dir: 
     download(grouped, data_dir, "bana4080-002", "Team Project")
     team = proposal(data_dir) / "submissions" / "team-1"
     assert sorted(p.name for p in team.glob("comment-*")) == ["comment-notes.csv"]
+
+
+def question(qid: int, kind: str, name: str, text: str, points: float, **more: object) -> dict[str, object]:
+    return {"id": qid, "question_type": kind, "question_name": name, "question_text": text, "points_possible": points, **more}
+
+
+@pytest.fixture
+def answered_quiz(quiz: FakeCanvas) -> FakeCanvas:
+    avery = quiz.routes["/courses/102/assignments/5005/submissions"][0]
+    quiz.routes["/courses/102/quizzes/6001/questions"] = [
+        question(60, "multiple_choice_question", "Best metric", "<p>Which metric suits <strong>rare</strong> churn?</p>", 1,
+                 answers=[{"id": 601, "text": "Accuracy"}, {"id": 602, "text": "F1"}]),
+        question(61, "file_upload_question", "Notebook", "<p>Upload your notebook.</p>", 5),
+        question(62, "file_upload_question", "Predictions", "<p>Upload predictions.</p>", 5),
+        question(63, "essay_question", "Generalization", "<p>Explain generalization.</p>", 2),
+        question(64, "matching_question", "Match terms", "<p>Match each term.</p>", 2,
+                 answers=[{"id": 641, "left": "Recall"}, {"id": 642, "left": "Precision"}],
+                 matches=[{"match_id": 91, "text": "Of actual churners, share caught"},
+                          {"match_id": 92, "text": "Of predicted churners, share right"}]),
+        question(65, "multiple_answers_question", "Leaks", "<p>Which leak?</p>", 1,
+                 answers=[{"id": 651, "text": "Scaling before the split"}, {"id": 652, "text": "Using a pipeline"},
+                          {"id": 653, "text": "Tuning on the test set"}]),
+        question(66, "numerical_question", "Recall", "<p>Test recall?</p>", 1),
+        question(67, "essay_question", "Skipped", "<p>Optional.</p>", 1),
+    ]
+    avery["score"] = 9.5
+    avery["submission_history"][-1]["submission_data"] = [
+        {"question_id": 60, "correct": True, "points": 1.0, "text": "602", "answer_id": 602},
+        quiz_answer(61, 8001),
+        quiz_answer(62, 8002),
+        {"question_id": 63, "correct": "undefined", "points": 1.5,
+         "text": "<p>A model generalizes when it does well on <em>new</em> customers.</p><p>Ours: 0.62 &amp; stable.</p>"},
+        {"question_id": 64, "correct": False, "points": 1.0, "text": "", "answer_641": "91", "answer_642": "91"},
+        {"question_id": 65, "correct": "partial", "points": 0.5, "text": "", "answer_651": "1", "answer_652": "0", "answer_653": "1"},
+        {"question_id": 66, "correct": True, "points": 1.0, "text": "0.62"},
+        {"question_id": 67, "correct": "undefined", "points": 0.0, "text": ""},
+    ]
+    return quiz
+
+
+def test_a_quizs_answers_are_saved_as_readable_text_one_section_per_question(
+    answered_quiz: FakeCanvas, data_dir: Path
+) -> None:
+    result = download(answered_quiz, data_dir, "bana4080-002", "Final Project Quiz")
+    assert result.exit_code == 0, result.output
+    avery = data_dir / "26FS" / "bana4080-002-full" / "final-project-quiz" / "submissions" / "quinn-avery"
+    answers = (avery / "quiz-answers.md").read_text()
+    assert answers.startswith("# Final Project Quiz: Quinn, Avery\n\nAttempt 2, score 9.5 of 100.\n")
+    assert (
+        "## Question 1: Best metric\n\n"
+        "Multiple choice, 1 of 1 point.\n\n"
+        "> Which metric suits rare churn?\n\n"
+        "F1\n"
+    ) in answers
+    assert "## Question 3: Predictions\n\nFile upload, 0 of 5 points.\n\n> Upload predictions.\n\nquestion-3-predictions.csv\n" in answers
+    assert (
+        "## Question 4: Generalization\n\n"
+        "Essay, 1.5 of 2 points.\n\n"
+        "> Explain generalization.\n\n"
+        "A model generalizes when it does well on new customers.\n\n"
+        "Ours: 0.62 & stable.\n"
+    ) in answers
+    assert "- Recall: Of actual churners, share caught\n- Precision: Of actual churners, share caught\n" in answers
+    assert "- Scaling before the split\n- Tuning on the test set\n" in answers
+    assert "Using a pipeline" not in answers
+    assert "## Question 7: Recall\n\nNumerical, 1 of 1 point.\n\n> Test recall?\n\n0.62\n" in answers
+    assert answers.endswith("## Question 8: Skipped\n\nEssay, 0 of 1 point.\n\n> Optional.\n\n(no answer)\n")
+    assert "- quiz-answers.md" in (avery / "submission.md").read_text()
+
+
+def test_an_assignment_that_is_not_a_quiz_gets_no_quiz_answers_file(fake: FakeCanvas, data_dir: Path) -> None:
+    download(fake, data_dir, "bana4080-002", "Lab 1")
+    assert not (lab1(data_dir) / "submissions" / "quinn-avery" / "quiz-answers.md").exists()

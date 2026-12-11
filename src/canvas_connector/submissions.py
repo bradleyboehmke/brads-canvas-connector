@@ -18,9 +18,11 @@ from typing import Any
 from canvas_connector.assignments import Assignment
 from canvas_connector.client import CanvasClient, ConfigError
 from canvas_connector.courses import Course, slug
+from canvas_connector.quiz_answers import render_answers
 from canvas_connector.roster import Student
 
 DATA_DIR_VAR = "CANVAS_DATA_DIR"
+QUIZ_ANSWERS_FILE = "quiz-answers.md"
 
 
 @dataclass(frozen=True)
@@ -81,6 +83,7 @@ class Submission:
     media: str | None = None  # a media recording: its name, kind and link
     posts: list[Post] = field(default_factory=list)  # a graded discussion's posts
     comments: list[Comment] = field(default_factory=list)
+    quiz_answers: str | None = None  # a quiz attempt's answers, as Markdown
 
 
 @dataclass(frozen=True)
@@ -138,7 +141,7 @@ def download_submissions(
         missing=[s for s in found if s.submitted_at is None],
     )
     for submission in result.saved:
-        _save(client, folder / "submissions", submission)
+        _save(client, folder / "submissions", submission, assignment)
     (folder / "submissions.md").write_text(_index(result, course, assignment, now), encoding="utf-8")
     return result
 
@@ -153,7 +156,7 @@ def list_submissions(
         include.append("submission_history")
     raw = client.get_all(f"/courses/{course.id}/assignments/{assignment.id}/submissions", {"include[]": include})
     if assignment.quiz_id is not None:
-        raw = _with_quiz_uploads(client, course, assignment.quiz_id, raw)
+        raw = _with_quiz_attempts(client, course, assignment, assignment.quiz_id, raw)
     return _with_folders(
         sorted(
             _one_per_submitter(raw, zone, by_group=assignment.graded_as_group),
@@ -162,25 +165,37 @@ def list_submissions(
     )
 
 
-def _with_quiz_uploads(
-    client: CanvasClient, course: Course, quiz_id: int, raw: list[dict[str, Any]]
+def _with_quiz_attempts(
+    client: CanvasClient, course: Course, assignment: Assignment, quiz_id: int, raw: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Each quiz submission with the files its latest attempt uploaded as
-    answers added to its attachments, named for their question's number:
-    Canvas keeps those files on the attempt, not on the submission."""
+    """Each quiz submission with its latest attempt read in: the files it
+    uploaded as answers added to its attachments, named for their question's
+    number, and its answers rendered for ``quiz-answers.md``. Canvas keeps
+    both on the attempt, not on the submission."""
     questions = client.get_all(f"/courses/{course.id}/quizzes/{quiz_id}/questions")
     number = {int(q["id"]): n for n, q in enumerate(questions, start=1)}
-    with_uploads: list[dict[str, Any]] = []
+    with_attempts: list[dict[str, Any]] = []
     for r in raw:
-        uploads: list[dict[str, Any]] = []
-        for answer in _latest_attempt(r).get("submission_data") or []:
+        answers = _latest_attempt(r).get("submission_data") or []
+        files: list[dict[str, Any]] = []
+        uploads: dict[int, list[str]] = {}
+        for answer in answers:
+            question_id = int(answer["question_id"])
             for file_id in answer.get("attachment_ids") or []:
                 file = client.get(f"/files/{file_id}")
-                name = str(file.get("display_name") or file.get("filename") or "")
-                question = number.get(int(answer["question_id"]), answer["question_id"])
-                uploads.append({**file, "display_name": f"question-{question}-{name}"})
-        with_uploads.append({**r, "attachments": [*(r.get("attachments") or []), *uploads]})
-    return with_uploads
+                name = f"question-{number.get(question_id, question_id)}-{file.get('display_name') or file.get('filename') or ''}"
+                files.append({**file, "display_name": name})
+                uploads.setdefault(question_id, []).append(name)
+        rendered = (
+            render_answers(questions, answers, uploads, r.get("attempt"), r.get("score"), assignment.points_possible)
+            if answers
+            else None
+        )
+        with_attempts.append({**r, "attachments": [*(r.get("attachments") or []), *files], QUIZ_ANSWERS: rendered})
+    return with_attempts
+
+
+QUIZ_ANSWERS = "connector_quiz_answers"  # our key on a raw submission: never one Canvas sends
 
 
 def _latest_attempt(raw: dict[str, Any]) -> dict[str, Any]:
@@ -279,6 +294,7 @@ def _parse(raw: dict[str, Any], submitter: Submitter, zone: tzinfo | None) -> Su
             for e in raw.get("discussion_entries") or []
         ],
         comments=_comments(raw, zone),
+        quiz_answers=raw.get(QUIZ_ANSWERS),
     )
 
 
@@ -342,7 +358,7 @@ def _safe_file_name(name: str, file_id: object) -> str:
     return flat or f"file-{file_id}"
 
 
-def _save(client: CanvasClient, parent: Path, submission: Submission) -> None:
+def _save(client: CanvasClient, parent: Path, submission: Submission, assignment: Assignment) -> None:
     """Write the submission into a fresh folder, then swap it in for any
     earlier download, so a resubmission leaves no stale files and a failed
     download leaves the earlier copy whole."""
@@ -353,6 +369,9 @@ def _save(client: CanvasClient, parent: Path, submission: Submission) -> None:
     partial.mkdir(parents=True)
     for attachment in submission.files:
         (partial / attachment.name).write_bytes(client.download(attachment.url))
+    if submission.quiz_answers:
+        title = f"# {assignment.name}: {submission.submitter.name}\n\n"
+        (partial / QUIZ_ANSWERS_FILE).write_text(title + submission.quiz_answers, encoding="utf-8")
     (partial / "submission.md").write_text(_label(submission), encoding="utf-8")
     if target.exists():
         shutil.rmtree(target)
@@ -368,8 +387,9 @@ def _label(submission: Submission) -> str:
         f"- Late: {'yes' if submission.late else 'no'}",
         f"- Attempt: {submission.attempt}",
     ]
-    if submission.files:
-        lines += ["", "## Files", "", *(f"- {a.name}" for a in submission.files)]
+    saved = [a.name for a in submission.files] + ([QUIZ_ANSWERS_FILE] if submission.quiz_answers else [])
+    if saved:
+        lines += ["", "## Files", "", *(f"- {name}" for name in saved)]
     for heading, content in (
         ("Text", submission.text),
         ("Link", submission.link),

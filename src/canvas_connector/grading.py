@@ -1,0 +1,433 @@
+"""Grading: Feedback files, uploading them as Draft grades, and Releasing grades.
+
+A Feedback file is markdown with a short header between ``---`` lines (the
+assignment, who the grade is for, and the total score), one ``## Criterion
+(earned/possible)`` section per rubric criterion, and an ``## Overall
+Feedback`` section. They live in the Student data folder, one per submission,
+under ``<assignment>/feedback/``, named like the submission's own folder.
+Writing the Draft grades and the Grading summary is Claude's job; this module
+writes blank Feedback files, checks them, and uploads them.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from canvas_connector.assignments import Assignment, Criterion
+from canvas_connector.client import CanvasClient, CanvasError
+from canvas_connector.courses import Course
+from canvas_connector.submissions import Submitter, assignment_folder, list_submissions
+
+OVERALL = "Overall Feedback"
+
+
+@dataclass(frozen=True)
+class WrittenFeedback:
+    folder: Path
+    written: list[Path]
+    kept: list[Path]  # already there, left as they were
+
+
+def feedback_folder(root: Path, course: Course, assignment: Assignment) -> Path:
+    return assignment_folder(root, course, assignment) / "feedback"
+
+
+def write_blank_feedback(client: CanvasClient, course: Course, assignment: Assignment, root: Path) -> WrittenFeedback:
+    """A blank Feedback file for each submission that has been submitted,
+    never replacing one that already exists."""
+    folder = feedback_folder(root, course, assignment)
+    folder.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    kept: list[Path] = []
+    for submission in list_submissions(client, course, assignment, None):
+        if submission.submitted_at is None:
+            continue
+        path = folder / f"{submission.submitter.folder}.md"
+        if path.exists():
+            kept.append(path)
+            continue
+        path.write_text(_blank(assignment, submission.submitter), encoding="utf-8")
+        written.append(path)
+    return WrittenFeedback(folder, written, kept)
+
+
+def _blank(assignment: Assignment, submitter: Submitter) -> str:
+    if submitter.group_id is None:
+        who = [f"student: {submitter.name}", f"canvas_user_id: {submitter.canvas_id}"]
+    else:
+        who = [f"group: {submitter.name}", f"canvas_group_id: {submitter.canvas_id}"]
+    lines = ["---", f"assignment: {assignment.name}", *who, "score:", "---", "", f"# {submitter.name}", ""]
+    for criterion in assignment.rubric:
+        lines += [f"## {criterion.description} (/{criterion.points:g})", ""]
+    lines.append(f"## {OVERALL}")
+    return "\n".join(lines) + "\n"
+
+
+# --- reading Feedback files ---------------------------------------------------
+
+
+class GradeProblems(ValueError):
+    """Grades that can't be uploaded as written (a Feedback file that doesn't
+    match the rubric, a CSV row that matches no student): every problem, so
+    they can all be fixed at once. Nothing is uploaded while any remain."""
+
+    def __init__(self, problems: list[str], where: str = "in the Feedback files") -> None:
+        self.problems = problems
+        super().__init__(
+            f"{len(problems)} problem{'s' if len(problems) != 1 else ''} {where}; "
+            "nothing was uploaded:\n" + "\n".join(f"  - {p}" for p in problems)
+        )
+
+
+@dataclass(frozen=True)
+class CriterionGrade:
+    criterion: Criterion
+    points: float
+    comments: str
+
+
+@dataclass(frozen=True)
+class FeedbackFile:
+    path: Path
+    name: str
+    canvas_id: int
+    for_group: bool
+    score: float
+    criteria: list[CriterionGrade]
+    comment: str  # Overall Feedback and any sections after it
+
+
+_POINTS_HEADING = re.compile(r"^(?P<name>.*?)\s*\(\s*(?P<earned>[^()/]*?)\s*/\s*(?P<possible>[^()/]*?)\s*\)\s*$")
+_NUMBERED = re.compile(r"^\d+[.)]\s*")
+
+
+def read_feedback_file(path: Path, assignment: Assignment) -> tuple[FeedbackFile | None, list[str]]:
+    """One Feedback file, checked against the assignment and its rubric: the
+    file, or every problem found in it."""
+    problems: list[str] = []
+    text = path.read_text(encoding="utf-8")
+    header, body = _split_header(text)
+    if header is None:
+        return None, [f"{path.name}: has no header between '---' lines at the top"]
+    if header.get("assignment", "").strip() != assignment.name:
+        problems.append(f"{path.name}: is for '{header.get('assignment', '')}', not '{assignment.name}'")
+    score = _number(header.get("score", ""), "score", problems, path.name)
+    if score is not None and assignment.points_possible is not None and not 0 <= score <= assignment.points_possible:
+        problems.append(f"{path.name}: score {score:g} is outside 0-{assignment.points_possible:g}")
+    who = [k for k in ("canvas_user_id", "canvas_group_id") if header.get(k, "").strip()]
+    if len(who) != 1:
+        problems.append(f"{path.name}: needs one of canvas_user_id or canvas_group_id in its header")
+        canvas_id = None
+    else:
+        canvas_id = _whole_number(header[who[0]], who[0], problems, path.name)
+    criteria, comment = _sections(body, assignment, problems, path.name)
+    if score is not None and assignment.has_rubric and len(criteria) == len(assignment.rubric):
+        total = sum(c.points for c in criteria)
+        if abs(total - score) > 1e-6:
+            problems.append(f"{path.name}: score is {score:g} but its criteria add up to {total:g}")
+    if problems or score is None or canvas_id is None:
+        return None, problems
+    name = header.get("group" if who[0] == "canvas_group_id" else "student", "").strip() or path.stem
+    return FeedbackFile(path, name, canvas_id, who[0] == "canvas_group_id", score, criteria, comment), []
+
+
+def _split_header(text: str) -> tuple[dict[str, str] | None, str]:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, text
+    for end, line in enumerate(lines[1:], start=1):
+        if line.strip() == "---":
+            header = {}
+            for entry in lines[1:end]:
+                key, _, value = entry.partition(":")
+                header[key.strip().lower()] = value.strip()
+            return header, "\n".join(lines[end + 1 :])
+    return None, text
+
+
+def _sections(
+    body: str, assignment: Assignment, problems: list[str], file: str
+) -> tuple[list[CriterionGrade], str]:
+    """The criterion sections, in rubric order, and the comment: Overall
+    Feedback plus any sections after it. Text before the first ``##`` heading
+    (a title, the team) is for Brad and is not uploaded."""
+    graded: dict[str, CriterionGrade] = {}
+    overall: list[str] | None = None
+    for heading, content in _split_sections(body):
+        points = _POINTS_HEADING.match(heading)
+        if points:
+            grade = _criterion_grade(points, content, assignment, problems, file)
+            if grade is not None:
+                if grade.criterion.id in graded:
+                    problems.append(f"{file}: has two sections for '{grade.criterion.description}'")
+                graded[grade.criterion.id] = grade
+        elif heading.lower() == OVERALL.lower():
+            overall = [content] if content else []
+        elif overall is not None:
+            overall.append(f"{heading}\n\n{content}" if content else heading)
+        else:
+            problems.append(f"{file}: section '{heading}' has no (earned/possible) points and comes before {OVERALL}")
+    for criterion in assignment.rubric:
+        if criterion.id not in graded:
+            problems.append(f"{file}: has no section for the criterion '{criterion.description}'")
+    if overall is None:
+        problems.append(f"{file}: has no '## {OVERALL}' section")
+    ordered = [graded[c.id] for c in assignment.rubric if c.id in graded]
+    return ordered, "\n\n".join(overall or [])
+
+
+def _split_sections(body: str) -> list[tuple[str, str]]:
+    sections: list[tuple[str, list[str]]] = []
+    for line in body.splitlines():
+        if line.startswith("## "):
+            sections.append((line[3:].strip(), []))
+        elif sections:
+            sections[-1][1].append(line)
+    return [(heading, "\n".join(lines).strip()) for heading, lines in sections]
+
+
+def _criterion_grade(
+    heading: re.Match[str], content: str, assignment: Assignment, problems: list[str], file: str
+) -> CriterionGrade | None:
+    name = heading["name"]
+    if not assignment.has_rubric:
+        problems.append(f"{file}: gives points for '{name}', but {assignment.name} has no rubric")
+        return None
+    criterion = _find_criterion(name, assignment.rubric)
+    if criterion is None:
+        known = "; ".join(c.description for c in assignment.rubric)
+        problems.append(f"{file}: '{name}' is not a criterion of the rubric ({known})")
+        return None
+    earned = _number(heading["earned"], f"points for '{name}'", problems, file)
+    possible = _number(heading["possible"], f"possible points for '{name}'", problems, file)
+    if possible is not None and abs(possible - criterion.points) > 1e-6:
+        problems.append(f"{file}: '{name}' is out of {possible:g}, but the rubric gives it {criterion.points:g}")
+    if earned is None:
+        return None
+    if not 0 <= earned <= criterion.points:
+        problems.append(f"{file}: '{name}' gives {earned:g}, outside 0-{criterion.points:g}")
+    return CriterionGrade(criterion, earned, content)
+
+
+def _find_criterion(name: str, rubric: list[Criterion]) -> Criterion | None:
+    def key(text: str) -> str:
+        return " ".join(text.lower().split())
+
+    for candidate in (key(name), key(_NUMBERED.sub("", name))):
+        for criterion in rubric:
+            if key(criterion.description) == candidate:
+                return criterion
+    return None
+
+
+def _number(text: str, what: str, problems: list[str], file: str) -> float | None:
+    text = text.strip()
+    if not text:
+        problems.append(f"{file}: has no {what}")
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        problems.append(f"{file}: {what} '{text}' is not a number")
+        return None
+
+
+def _whole_number(text: str, what: str, problems: list[str], file: str) -> int | None:
+    try:
+        return int(text.strip())
+    except ValueError:
+        problems.append(f"{file}: {what} '{text.strip()}' is not a Canvas id")
+        return None
+
+
+# --- planning and sending grades -------------------------------------------
+
+
+@dataclass(frozen=True)
+class Grade:
+    """A score, rubric scores and a comment for one student's or group's submission."""
+
+    name: str
+    user_id: int  # whose submission to grade; on a group assignment, any member's
+    students: int  # how many students the grade reaches
+    score: float
+    rubric: dict[str, tuple[float, str]] = field(default_factory=dict)  # criterion id: points, comments
+    comment: str = ""
+    group_comment: bool = False
+
+
+@dataclass(frozen=True)
+class PlannedGrade:
+    """A grade set against what Canvas holds now."""
+
+    grade: Grade
+    old_score: float | None
+    released: bool  # students can already see the grade in Canvas
+    changed: bool
+    adds_comment: bool
+
+    @property
+    def is_regrade(self) -> bool:
+        return self.released and self.changed
+
+
+def plan_feedback_upload(
+    client: CanvasClient, course: Course, assignment: Assignment, root: Path
+) -> list[PlannedGrade]:
+    """Every Feedback file for the assignment, checked against the rubric and
+    the assignment's submissions, set against the grades Canvas holds now.
+    Raises GradeProblems listing every problem when any file is wrong."""
+    folder = feedback_folder(root, course, assignment)
+    paths = sorted(p for p in folder.glob("*.md") if not p.name.startswith(".")) if folder.is_dir() else []
+    if not paths:
+        raise LookupError(
+            f"No Feedback files in {folder}. Run `canvas feedback {course.short_name} {assignment.id}` to start them."
+        )
+    problems: list[str] = []
+    files: list[FeedbackFile] = []
+    for path in paths:
+        found, file_problems = read_feedback_file(path, assignment)
+        problems += file_problems
+        if found is not None:
+            files.append(found)
+    current = current_submissions(client, course, assignment)
+    grades = _feedback_grades(files, assignment, current, problems)
+    if problems:
+        raise GradeProblems(problems)
+    return [plan_grade(g, current[g.user_id]) for g in grades]
+
+
+def current_submissions(client: CanvasClient, course: Course, assignment: Assignment) -> dict[int, dict[str, Any]]:
+    """Canvas's submission for each student, as it stands, by Canvas user id."""
+    raw = client.get_all(
+        f"/courses/{course.id}/assignments/{assignment.id}/submissions",
+        {"include[]": ["group", "rubric_assessment", "submission_comments"]},
+    )
+    return {int(r["user_id"]): r for r in raw}
+
+
+def _feedback_grades(
+    files: list[FeedbackFile], assignment: Assignment, current: dict[int, dict[str, Any]], problems: list[str]
+) -> list[Grade]:
+    members: dict[int, list[int]] = {}
+    for user_id, raw in current.items():
+        group_id = (raw.get("group") or {}).get("id")
+        if group_id is not None:
+            members.setdefault(int(group_id), []).append(user_id)
+    grades: list[Grade] = []
+    seen: dict[tuple[bool, int], Path] = {}
+    for f in files:
+        kind = "canvas_group_id" if f.for_group else "canvas_user_id"
+        if f.for_group != assignment.graded_as_group:
+            per = "per group: use canvas_group_id" if assignment.graded_as_group else "per student: use canvas_user_id"
+            problems.append(f"{f.path.name}: {assignment.name} is graded {per}")
+            continue
+        if (f.for_group, f.canvas_id) in seen:
+            problems.append(f"{f.path.name}: grades the same {kind} {f.canvas_id} as {seen[f.for_group, f.canvas_id].name}")
+            continue
+        seen[f.for_group, f.canvas_id] = f.path
+        users = sorted(members.get(f.canvas_id, [])) if f.for_group else [f.canvas_id] if f.canvas_id in current else []
+        if not users:
+            problems.append(f"{f.path.name}: {kind} {f.canvas_id} has no submission for {assignment.name}")
+            continue
+        grades.append(
+            Grade(
+                name=f.name,
+                user_id=users[0],
+                students=len(users),
+                score=f.score,
+                rubric={c.criterion.id: (c.points, c.comments) for c in f.criteria},
+                comment=f.comment,
+                group_comment=f.for_group,
+            )
+        )
+    return grades
+
+
+def plan_grade(grade: Grade, raw: dict[str, Any]) -> PlannedGrade:
+    """The grade set against the student's submission as Canvas holds it now."""
+    old_score = raw.get("score")
+    old_rubric = raw.get("rubric_assessment") or {}
+    rubric_changed = any(
+        _float(old_rubric.get(cid, {}).get("points")) != points
+        or str(old_rubric.get(cid, {}).get("comments") or "").strip() != comments.strip()
+        for cid, (points, comments) in grade.rubric.items()
+    )
+    posted = {str(c.get("comment") or "").strip() for c in raw.get("submission_comments") or []}
+    adds_comment = bool(grade.comment.strip()) and grade.comment.strip() not in posted
+    return PlannedGrade(
+        grade=grade,
+        old_score=_float(old_score),
+        released=raw.get("posted_at") is not None and old_score is not None,
+        changed=_float(old_score) != grade.score or rubric_changed or adds_comment,
+        adds_comment=adds_comment,
+    )
+
+
+def _float(value: Any) -> float | None:
+    return float(value) if value is not None else None
+
+
+_SET_POST_POLICY = """
+mutation SetPostPolicy($assignmentId: ID!, $postManually: Boolean!) {
+  setAssignmentPostPolicy(input: {assignmentId: $assignmentId, postManually: $postManually}) {
+    postPolicy { postManually }
+    errors { message }
+  }
+}
+"""
+
+_POST_GRADES = """
+mutation PostGrades($assignmentId: ID!) {
+  postAssignmentGrades(input: {assignmentId: $assignmentId, gradedOnly: true}) {
+    progress { _id state }
+    errors { message }
+  }
+}
+"""
+
+
+def keep_grades_hidden(client: CanvasClient, assignment: Assignment) -> None:
+    """Make the assignment post grades manually, so grades sent to it stay
+    Drafts until Released."""
+    if not assignment.post_manually:
+        _mutate(client, "setAssignmentPostPolicy", _SET_POST_POLICY, assignment.id, postManually=True)
+
+
+def hidden_grade_count(client: CanvasClient, course: Course, assignment: Assignment) -> int:
+    """How many students have a grade they can't see yet: what a Release shows them."""
+    return sum(
+        1
+        for r in current_submissions(client, course, assignment).values()
+        if r.get("score") is not None and r.get("posted_at") is None
+    )
+
+
+def release_grades(client: CanvasClient, assignment: Assignment) -> None:
+    """Post every graded submission's grade, so students see them."""
+    _mutate(client, "postAssignmentGrades", _POST_GRADES, assignment.id)
+
+
+def send_grade(client: CanvasClient, course: Course, assignment: Assignment, planned: PlannedGrade) -> None:
+    grade = planned.grade
+    body: dict[str, Any] = {"submission": {"posted_grade": f"{grade.score:g}"}}
+    if grade.rubric:
+        body["rubric_assessment"] = {
+            cid: {"points": points, "comments": comments} for cid, (points, comments) in grade.rubric.items()
+        }
+    if planned.adds_comment:
+        comment: dict[str, Any] = {"text_comment": grade.comment}
+        if grade.group_comment:
+            comment["group_comment"] = True
+        body["comment"] = comment
+    client.put(f"/courses/{course.id}/assignments/{assignment.id}/submissions/{grade.user_id}", body)
+
+
+def _mutate(client: CanvasClient, name: str, query: str, assignment_id: int, **variables: Any) -> None:
+    data = client.graphql(query, {"assignmentId": str(assignment_id), **variables})
+    errors = (data.get(name) or {}).get("errors")
+    if errors:
+        raise CanvasError(f"Canvas refused {name}: " + "; ".join(str(e.get("message", e)) for e in errors))

@@ -29,6 +29,7 @@ from canvas_connector.grading import (
     send_grade,
     write_blank_feedback,
 )
+from canvas_connector import notebooks as nb
 from canvas_connector.matches import DEFAULT_THRESHOLD, REPORT_FILE, Answer, find_matches, read_answers, report
 from canvas_connector.quiz_grading import (
     PlannedQuizGrade,
@@ -445,6 +446,41 @@ def matches(context: CommandContext, course: str, assignment: str, term: str | N
     )
     for folder in folders:
         click.echo(f"Wrote {folder / REPORT_FILE}")
+
+
+@cli.command()
+@click.argument("course")
+@click.argument("assignment")
+@term_option
+@pass_context
+def notebooks(context: CommandContext, course: str, assignment: str, term: str | None) -> None:
+    """Check every downloaded notebook of an assignment, without running any.
+
+    Lists who uploaded no notebook and, for each notebook, the facts a tidy
+    notebook gets right. Reads what `canvas download` saved; the report goes
+    to notebooks.md in the assignment folder, and only counts are printed.
+    """
+    root = student_data_folder(os.environ)
+    found_course = context.catalog.resolve_one(course, term)
+    found_assignment = find_assignment(context.client, found_course, assignment)
+    folder = assignment_folder(root, found_course, found_assignment)
+    submissions = folder / "submissions"
+    if not submissions.is_dir():
+        raise click.ClickException(
+            f"No downloaded submissions in {folder}. Run `canvas download {found_course.short_name} "
+            f"{found_assignment.id}` first."
+        )
+    students = [nb.read_student(d) for d in sorted(submissions.iterdir()) if d.is_dir()]
+    missing = nb.missing_students(folder / nb.SUMMARY_FILE)
+    (folder / nb.REPORT_FILE).write_text(
+        nb.report(students, missing, found_assignment.name, found_course.short_name), encoding="utf-8"
+    )
+    with_notebook = sum(1 for s in students if s.notebooks)
+    click.echo(
+        f"Checked {plural(len(students), 'submission')}: {with_notebook} with a notebook, "
+        f"{len(students) - with_notebook} with no notebook file, {len(missing)} did not submit."
+    )
+    click.echo(f"Wrote {folder / nb.REPORT_FILE}")
 
 
 @cli.command("release-grades")

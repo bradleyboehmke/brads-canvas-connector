@@ -8,7 +8,8 @@ They stop before sending anything if that Course is not a Sandbox or has any
 student, and delete what they create. Grading needs submissions, which a
 Sandbox without students cannot have, except from its Student View student:
 to check that a quiz's question scores stay Drafts, take a quiz with an essay
-question in Student View, then also name it:
+question and a 0-point file upload question in Student View, with the quiz
+set to post grades manually so the attempt stays hidden, then also name it:
 
     CANVAS_LIVE_QUIZ="Live grading quiz" CANVAS_LIVE_SANDBOX=... uv run pytest tests/test_live.py"""
 

@@ -48,6 +48,8 @@ def test_the_check_notebooks_skill_runs_only_when_typed_and_says_uc_policy() -> 
     text = path.read_text()
     for step in ("UC policy", "canvas notebooks", "notebook-review.md", "never run"):
         assert step in text
+    gate = text.index("Pass the UC policy gate")
+    assert gate < text.index("quiz-answers.md"), "no student file is read before Brad clears the Course"
 
 
 def commands_in(path: Path) -> list[str]:

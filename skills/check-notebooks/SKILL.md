@@ -9,7 +9,7 @@ Check the notebooks students uploaded for one assignment in one Course, named wi
 
 ## UC policy
 
-Using Claude on real student work depends on UC policy on AI tools and student data. Before step 4, in a Course with students, say this to Brad and ask whether this Course is cleared, and go on only after he says yes in this session.
+Using Claude on real student work depends on UC policy on AI tools and student data. Before step 2, in a Course with students, say this to Brad and ask whether this Course is cleared, and go on only after he says yes in this session.
 
 ## Ground rules
 
@@ -22,7 +22,7 @@ Using Claude on real student work depends on UC policy on AI tools and student d
 
 1. **Find the assignment.** Run `canvas assignments <course>` and use the id from here on. Done when you know the assignment and, for a quiz, which question is the notebook upload.
 
-2. **Download** if the assignment folder has no `submissions/` yet: `canvas download <course> <id>`. Done when `submissions.md` exists.
+2. **Pass the UC policy gate, then download** if the assignment folder has no `submissions/` yet: `canvas download <course> <id>`. Nothing under `submissions/` is read before Brad clears the Course. Done when `submissions.md` exists.
 
 3. **Write the checklist.** Read the upload prompt (the question's text in any student's `quiz-answers.md`, or the assignment description) and write each requirement as a checklist at the top of `notebook-review.md` in the assignment folder, followed by the proposed deduction bar:
    - 0: meets the bar, or minor issues only;
@@ -32,7 +32,7 @@ Using Claude on real student work depends on UC policy on AI tools and student d
 
    Done when every requirement in the prompt is on the checklist.
 
-4. **Pass the UC policy gate, then run the check.** Run `canvas notebooks <course> <id> --questions <first>-<last>` when the prompt asks for numbered questions (the range of questions the notebook should cover), otherwise without `--questions`. Read `notebooks.md`: who did not submit, who uploaded no file, who uploaded something that isn't a notebook, and each notebook's facts and flags. Use `canvas notebooks <course> <id> --json` when you need the facts in a script. Done when you know the flagged students and the flag counts. If most of the class is flagged, tell Brad before reading on: the thresholds may need changing.
+4. **Run the check.** Run `canvas notebooks <course> <id> --questions <first>-<last>` when the prompt asks for numbered questions (the range of questions the notebook should cover), otherwise without `--questions`. Read `notebooks.md`: who did not submit, who uploaded no file, who uploaded something that isn't a notebook, and each notebook's facts and flags. Use `canvas notebooks <course> <id> --json` when you need the facts in a script. Done when you know the flagged students and the flag counts. If most of the class is flagged, tell Brad before reading on: the thresholds may need changing.
 
 5. **Read what needs judgment.** For every flagged notebook, plus 5 unflagged ones chosen at random as a check on the flags: render its cells as plain text into `grading-work/notebooks/<folder>.txt` (markdown as written, code with its execution count, outputs shortened, errors in full) and read that. With more than about ten to read, hand batches to subagents with the checklist, the bar and this step. For each notebook judge the requirements code can't: section headers for each part, markdown explanations, overall organization, whether the code produces the answers. Give a verdict, **meets the bar**, **minor issues** or **clearly fails**, with the evidence (cell numbers, headings, error names). Done when every flagged and sampled notebook has a verdict.
 

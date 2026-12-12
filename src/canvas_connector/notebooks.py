@@ -64,7 +64,7 @@ class StudentNotebooks:
 def _load(path: Path) -> dict[str, Any] | None:
     try:
         data = json.loads(path.read_bytes())
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError, OSError):
         return None
     if isinstance(data, dict) and isinstance(data.get("cells"), list) and "nbformat" in data:
         return data
@@ -141,7 +141,10 @@ def read_student(folder: Path, questions: range | None = None) -> StudentNoteboo
     for p in own:
         data = _load(p)
         if data is not None or p.name.lower().endswith(".ipynb"):
-            found.append(_facts(p, data))
+            try:
+                found.append(_facts(p, data))
+            except (TypeError, AttributeError, ValueError):
+                found.append(_facts(p, None))
     names = {f.file for f in found}
     found_flags = [flag for f in found for flag in flags(f, questions)]
     if not found:

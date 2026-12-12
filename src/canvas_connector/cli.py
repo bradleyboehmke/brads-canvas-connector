@@ -475,7 +475,11 @@ def notebooks(
             f"{found_assignment.id}` first."
         )
     expected = question_range(questions)
-    students = [nb.read_student(d, expected) for d in sorted(submissions.iterdir()) if d.is_dir()]
+    students = [
+        nb.read_student(d, expected)
+        for d in sorted(submissions.iterdir())
+        if d.is_dir() and not d.name.startswith(".")
+    ]
     missing = nb.missing_students(folder / nb.SUMMARY_FILE)
     (folder / nb.REPORT_FILE).write_text(
         nb.report(students, missing, found_assignment.name, found_course.short_name, expected), encoding="utf-8"

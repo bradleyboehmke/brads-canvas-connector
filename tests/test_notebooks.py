@@ -287,3 +287,37 @@ def test_many_reruns_and_many_unrun_cells_are_flagged(fake: FakeCanvas, data_dir
     _, report = notebooks(fake, data_dir, folder)
     line = row(report, "Quinn, Avery")
     assert "run out of order in 4 places" in line and "5 code cells never run" in line
+
+
+# --- Review fixes ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("cells", [
+    [{"cell_type": "code", "source": "x", "execution_count": 1, "outputs": 5}],
+    [{"cell_type": "markdown", "source": ["# a", None]}],
+    [{"cell_type": "code", "source": "x", "execution_count": 1, "outputs": [{"output_type": "error", "ename": 7}]}, 3],
+], ids=["outputs-not-a-list", "source-with-null", "odd-cell-values"])
+def test_a_malformed_notebook_is_unreadable_and_the_rest_still_checked(
+    fake: FakeCanvas, data_dir: Path, folder: Path, cells: list[Any]
+) -> None:
+    put(folder, "quinn-avery", "nb.ipynb", json.dumps({"nbformat": 4, "cells": cells}))
+    put(folder, "ellis-jordan", "nb.ipynb", TIDY)
+    _, report = notebooks(fake, data_dir, folder)
+    assert "Quinn, Avery" in section(report, "Notebooks"), "a bad notebook is still the student's notebook"
+    assert row(report, "Ellis, Jordan").rstrip().endswith("| none |")
+
+
+def test_deeply_nested_json_is_not_a_notebook_and_does_not_crash(fake: FakeCanvas, data_dir: Path, folder: Path) -> None:
+    put(folder, "quinn-avery", "deep.json", "[" * 100000 + "]" * 100000)
+    put(folder, "ellis-jordan", "nb.ipynb", TIDY)
+    _, report = notebooks(fake, data_dir, folder)
+    assert "deep.json" in section(report, "Not a notebook file")
+
+
+def test_a_leftover_partial_download_folder_is_not_a_student(fake: FakeCanvas, data_dir: Path, folder: Path) -> None:
+    leftover = folder / "submissions" / ".quinn-avery.partial"
+    leftover.mkdir()
+    (leftover / "nb.ipynb").write_text(TIDY)
+    result, report = notebooks(fake, data_dir, folder)
+    assert ".partial" not in report
+    assert "Checked 2 submissions" in result.stdout

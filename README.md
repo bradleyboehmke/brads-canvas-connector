@@ -186,6 +186,18 @@ Use: existing                <- or draft, to replace the existing score
 ...
 ```
 
+To take points off the quiz's total, such as a notebook deduction, end the file with a Fudge points section. It sets SpeedGrader's Fudge Points box, replacing what's there; leave the section out to keep Canvas's value. A 0-point question, like a notebook upload, can take a `(0/0)` section just to carry the comment that explains it:
+
+```
+## Question 38: Notebook upload (0/0)
+
+### Comment to student
+
+...
+
+## Fudge points: -3
+```
+
 </details>
 
 ### Handing it back

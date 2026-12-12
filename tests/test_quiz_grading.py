@@ -256,7 +256,7 @@ def test_every_problem_in_every_quiz_feedback_file_is_reported_and_nothing_is_se
         "quinn-avery.md: Question 2 scores 5 but its criteria add up to 6",
         "quinn-avery.md: Question 2 says 'Use: ta'; use 'existing' or 'draft'",
         "quinn-avery.md: Question 4 has no score; give it one, or delete the section",
-        "ellis-jordan.md: Question 1 is not a Hand-graded question (those are 2, 3, 4)",
+        "ellis-jordan.md: Question 1 is not a Hand-graded question (those are 2, 3, 4, 5)",
         "ellis-jordan.md: Question 3 gives 7, outside 0-6",
     ):
         assert problem in result.output
@@ -272,6 +272,90 @@ def test_a_change_to_a_released_quiz_grade_is_confirmed_on_its_own_and_skipped_w
     assert result.exit_code == 0, result.output
     assert list(sent(grading)) == ["/courses/102/quizzes/6001/submissions/7012"]
     assert "Skipped Quinn, Avery's Released grade" in result.stdout
+
+
+def fudge(points: str, notes: str = "Notebook check: no Part 3.") -> str:
+    return f"## Fudge points: {points}\n\n### Notes for Brad\n\n{notes}\n"
+
+
+def test_fudge_points_are_sent_with_the_question_scores_and_a_0_point_upload_question_takes_a_comment(
+    grading: FakeCanvas, data_dir: Path
+) -> None:
+    (feedback_dir(data_dir) / "ellis-jordan.md").write_text(
+        JORDAN + "\n" + section(5, "Notebook", "0", 0, comment="Part 3 is missing.") + "\n" + fudge("-3")
+    )
+    result = run(grading, data_dir, "upload", "bana4080-002", "Final Project Quiz", "--yes")
+    assert result.exit_code == 0, result.output
+    assert sent(grading)["/courses/102/quizzes/6001/submissions/7012"] == {"quiz_submissions": [{
+        "attempt": 1,
+        "fudge_points": -3.0,
+        "questions": {
+            "61": {"score": 4.0, "comment": "Add numbers."},
+            "62": {"score": 6.0, "comment": "Thorough."},
+            "64": {"score": 0.0, "comment": "Part 3 is missing."},
+        },
+    }]}
+    avery = sent(grading)["/courses/102/quizzes/6001/submissions/7011"]["quiz_submissions"][0]
+    assert "fudge_points" not in avery, "a file with no Fudge points section leaves Canvas's fudge points alone"
+
+
+def test_a_dry_run_shows_the_fudge_points_against_what_canvas_holds(grading: FakeCanvas, data_dir: Path) -> None:
+    grading.routes["/courses/102/quizzes/6001/submissions"]["quiz_submissions"][1]["fudge_points"] = -1
+    (feedback_dir(data_dir) / "ellis-jordan.md").write_text(JORDAN + "\n" + fudge("-3"))
+    result = run(grading, data_dir, "upload", "bana4080-002", "Final Project Quiz", "--dry-run")
+    assert result.exit_code == 0, result.output
+    assert "    Fudge points: -3 (was -1)\n" in result.stdout
+    assert "Notebook check" not in result.stdout
+
+
+def test_fudge_points_alone_are_sent_without_questions_and_once_canvas_matches_nothing_is_sent(
+    grading: FakeCanvas, data_dir: Path
+) -> None:
+    avery, jordan, _ = grading.routes["/courses/102/assignments/5005/submissions"]
+    jordan["submission_history"][0]["submission_data"] = [scored(61, 4, "Add numbers."), scored(62, 6, "Thorough.")]
+    (feedback_dir(data_dir) / "quinn-avery.md").unlink()
+    (feedback_dir(data_dir) / "ellis-jordan.md").write_text(JORDAN + "\n" + fudge("-5"))
+    result = run(grading, data_dir, "upload", "bana4080-002", "Final Project Quiz", "--yes")
+    assert result.exit_code == 0, result.output
+    assert sent(grading) == {
+        "/courses/102/quizzes/6001/submissions/7012": {"quiz_submissions": [{"attempt": 1, "fudge_points": -5.0}]}
+    }
+    grading.routes["/courses/102/quizzes/6001/submissions"]["quiz_submissions"][1]["fudge_points"] = -5.0
+    again = run(grading, data_dir, "upload", "bana4080-002", "Final Project Quiz", "--yes")
+    assert "Nothing to upload" in again.stdout
+
+
+def test_a_fudge_points_section_without_a_number_or_given_twice_is_a_problem(
+    grading: FakeCanvas, data_dir: Path
+) -> None:
+    (feedback_dir(data_dir) / "ellis-jordan.md").write_text(JORDAN + "\n" + fudge("three") + "\n" + fudge("-3"))
+    (feedback_dir(data_dir) / "quinn-avery.md").write_text(
+        AVERY + "\n" + section(5, "Notebook", "1", 0) + "\n" + fudge("-3") + "\n" + fudge("-2")
+    )
+    result = run(grading, data_dir, "upload", "bana4080-002", "Final Project Quiz", "--yes")
+    assert result.exit_code != 0
+    assert grading.writes() == []
+    for problem in (
+        "ellis-jordan.md: 'Fudge points: three' needs a number of points, like 'Fudge points: -3'",
+        "quinn-avery.md: has two Fudge points sections",
+        "quinn-avery.md: Question 5 gives 1, outside 0-0",
+    ):
+        assert problem in result.output
+
+
+def test_fudge_points_on_a_released_grade_are_confirmed_on_their_own(grading: FakeCanvas, data_dir: Path) -> None:
+    avery, jordan, riley = grading.routes["/courses/102/assignments/5005/submissions"]
+    avery["submission_history"][0]["submission_data"] = [
+        scored(61, 4, "Cite the correlation."), scored(62, 5, "Name a second limitation."), scored(63, 25, "Good AUC.")]
+    grading.routes["/courses/102/assignments/5005/submissions"] = [{**avery, "posted_at": "2026-12-01T12:00:00Z"}, jordan, riley]
+    (feedback_dir(data_dir) / "quinn-avery.md").write_text(AVERY + "\n" + fudge("-3"))
+    (feedback_dir(data_dir) / "ellis-jordan.md").unlink()
+    result = run(grading, data_dir, "upload", "bana4080-002", "Final Project Quiz", answer="y\n")
+    assert result.exit_code == 0, result.output
+    assert "is already Released. Change the fudge points the student can see?" in result.stdout
+    assert sent(grading) == {
+        "/courses/102/quizzes/6001/submissions/7011": {"quiz_submissions": [{"attempt": 2, "fudge_points": -3.0}]}
+    }
 
 
 # --- matches -------------------------------------------------------------------

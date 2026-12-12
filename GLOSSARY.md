@@ -60,6 +60,10 @@ _Avoid_: Eval set, answer key (the auto-graded quiz's key), rubric (the Canvas r
 A quiz question Canvas can't score by itself, such as an essay or a file upload, so a person gives it a score and a comment.
 _Avoid_: Manual question, open-ended question
 
+**Fudge points**:
+Points added to or taken off a quiz's total score, outside any question, as in SpeedGrader's Fudge Points box. A Notebook check deduction on a quiz goes here.
+_Avoid_: Adjustment, penalty, bonus
+
 **Matching answers**:
 Two or more students' answers to the same question whose wording overlaps far beyond what shared results explain. Flagged for Brad to look at; what it means is his decision.
 _Avoid_: Plagiarism, cheating, copy

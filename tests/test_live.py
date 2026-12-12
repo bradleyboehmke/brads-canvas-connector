@@ -8,7 +8,8 @@ They stop before sending anything if that Course is not a Sandbox or has any
 student, and delete what they create. Grading needs submissions, which a
 Sandbox without students cannot have, except from its Student View student:
 to check that a quiz's question scores stay Drafts, take a quiz with an essay
-question in Student View, then also name it:
+question and a 0-point file upload question in Student View, with the quiz
+set to post grades manually so the attempt stays hidden, then also name it:
 
     CANVAS_LIVE_QUIZ="Live grading quiz" CANVAS_LIVE_SANDBOX=... uv run pytest tests/test_live.py"""
 
@@ -189,3 +190,53 @@ def test_question_scores_uploaded_to_a_quiz_stay_hidden_until_released(
         assert s.get("posted_at") is None, "a question score sent by upload was shown to the student"
         answers = s["submission_history"][-1]["submission_data"]
         assert any(f"Live test {STAMP}." in str(a.get("more_comments")) for a in answers)
+
+
+@pytest.mark.skipif(not LIVE_QUIZ, reason="needs CANVAS_LIVE_QUIZ: a Sandbox quiz taken in Student View")
+def test_fudge_points_replace_the_quiz_total_adjustment_and_a_0_point_upload_takes_a_comment(
+    client: CanvasClient, sandbox: Course, data_dir: Path
+) -> None:
+    from canvas_connector.assignments import find_assignment
+    from canvas_connector.courses import slug
+
+    quiz = find_assignment(client, sandbox, LIVE_QUIZ)
+    assert quiz.quiz_id is not None, f"{LIVE_QUIZ} is not a quiz"
+    questions = client.get_all(f"/courses/{sandbox.id}/quizzes/{quiz.quiz_id}/questions")
+    uploads = [(n, q) for n, q in enumerate(questions, start=1)
+               if q["question_type"] == "file_upload_question" and not q.get("points_possible")]
+    if not uploads:
+        pytest.skip(f"give {LIVE_QUIZ} a 0-point file upload question to check its comment")
+    number, upload = uploads[0]
+    taken = [s for s in client.get_all(f"/courses/{sandbox.id}/assignments/{quiz.id}/submissions") if s.get("submitted_at")]
+    if not taken or any(s.get("posted_at") for s in taken):
+        pytest.skip(f"take {LIVE_QUIZ} in Student View, with its grades hidden, before running this")
+    assert run(data_dir, "feedback", SANDBOX, str(quiz.id)).exit_code == 0
+    files = list(data_dir.glob(f"**/{slug(quiz.name)}/feedback/*.md"))
+    assert files, "feedback wrote no files"
+
+    def fudge_points() -> list[float]:
+        found = client.get_all(f"/courses/{sandbox.id}/quizzes/{quiz.quiz_id}/submissions", key="quiz_submissions")
+        return [float(s.get("fudge_points") or 0) for s in found if s.get("workflow_state") in ("complete", "pending_review")]
+
+    blank = {f: re.sub(r"\n## Question .*", "", f.read_text(), flags=re.DOTALL) for f in files}
+    try:
+        for points in ("-2", "-3"):
+            for f, header in blank.items():
+                f.write_text(
+                    f"{header}\n## Question {number}: Notebook (0/0)\n\n### Comment to student\n\nLive test {STAMP}.\n"
+                    f"\n## Fudge points: {points}\n"
+                )
+            uploaded = run(data_dir, "upload", SANDBOX, str(quiz.id), "--yes")
+            assert uploaded.exit_code == 0, uploaded.output
+            assert set(fudge_points()) == {float(points)}, "fudge points replace the old value, never add to it"
+        after = client.get_all(
+            f"/courses/{sandbox.id}/assignments/{quiz.id}/submissions", {"include[]": ["submission_history"]}
+        )
+        for s in (s for s in after if s.get("submitted_at")):
+            assert s.get("posted_at") is None, "fudge points sent by upload were shown to the student"
+            answers = {a["question_id"]: a for a in s["submission_history"][-1]["submission_data"]}
+            assert f"Live test {STAMP}." in str(answers[upload["id"]].get("more_comments"))
+    finally:
+        for f, header in blank.items():
+            f.write_text(f"{header}\n## Fudge points: 0\n")
+        run(data_dir, "upload", SANDBOX, str(quiz.id), "--yes")

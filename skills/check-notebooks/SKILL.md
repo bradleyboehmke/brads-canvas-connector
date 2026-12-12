@@ -45,6 +45,6 @@ Using Claude on real student work depends on UC policy on AI tools and student d
 
    Done when every flagged student appears in one list.
 
-7. **Stop for Brad.** Give him the path to `notebook-review.md`, the counts per list, and the proposed deductions. Record each decision he makes beside the student. Nothing is uploaded: applying a deduction to a grade is a separate step he asks for. Done when every proposal has his decision, or he says to leave the rest for later.
+7. **Stop for Brad.** Give him the path to `notebook-review.md`, the counts per list, and the proposed deductions. Record each decision he makes beside the student. Nothing is uploaded: applying a deduction to a grade is a separate step he asks for. On a quiz, it goes in the student's quiz Feedback file as a `## Fudge points: -N` section, with the comment in a `(0/0)` section for the notebook question, and goes up with `canvas upload`. Done when every proposal has his decision, or he says to leave the rest for later.
 
 8. **Draft the comments.** For each deduction Brad agreed to, add a comment to the student under *Comments to students* in `notebook-review.md`, in his voice (the brads-voice skill): what's missing from the notebook, naming the questions or Part; that the upload prompt asked for it; and the points coming off. Nothing is posted until he reviews them. Done when every agreed deduction has a comment.

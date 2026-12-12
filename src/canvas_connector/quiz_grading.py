@@ -18,6 +18,11 @@ Hand-graded question::
     ### Notes for Brad
     ...                                 (never uploaded)
 
+    ## Fudge points: -3                 (optional: added to the quiz's total,
+                                         as SpeedGrader's Fudge Points box)
+
+A 0-point Hand-graded question, such as a notebook upload, takes a section
+too, scored 0/0, to carry a comment. The blank files leave such questions out.
 Canvas doesn't know a Grading guide's criteria, so they are only checked to
 add up to the question's score; only the score and the comment reach Canvas.
 A section with no Use line had no score in Canvas when it was written, so any
@@ -83,12 +88,12 @@ class QuizAttempt:
 
 
 def hand_graded_questions(client: CanvasClient, course: Course, assignment: Assignment) -> list[QuizQuestion]:
-    """The quiz's Hand-graded questions that are worth points, in quiz order."""
+    """The quiz's Hand-graded questions, in quiz order, including any worth 0 points."""
     questions = client.get_all(f"/courses/{course.id}/quizzes/{_quiz_id(assignment)}/questions")
     return [
         QuizQuestion(number, int(q["id"]), plain(str(q.get("question_name") or "")), float(q.get("points_possible") or 0))
         for number, q in enumerate(questions, start=1)
-        if is_hand_graded(q) and float(q.get("points_possible") or 0) > 0
+        if is_hand_graded(q)
     ]
 
 
@@ -144,7 +149,7 @@ def _blank(assignment: Assignment, attempt: QuizAttempt, questions: list[QuizQue
         "",
         f"# {student.name}",
     ]
-    for q in questions:
+    for q in (q for q in questions if q.points > 0):
         lines += ["", f"## Question {q.number}: {q.name} (/{q.points:g})", ""]
         now = attempt.questions.get(q.id)
         if now is not None and now.scored:
@@ -170,10 +175,12 @@ class QuizFeedbackFile:
     name: str
     canvas_id: int
     grades: list[QuestionGrade]
+    fudge_points: float | None  # None: the file has no Fudge points section, so Canvas's stays
 
 
 _QUESTION = re.compile(r"^Question\s+(?P<number>\d+)\b")
 _CRITERION = re.compile(r"^[-*]\s+(?P<name>.+?):\s*(?P<earned>[^:/]*?)\s*/\s*(?P<possible>[^:/]*?)\s*$")
+_FUDGE = re.compile(r"^fudge points\s*:\s*(?P<points>.*?)\s*$", re.IGNORECASE)
 _USE = re.compile(r"^use:\s*(?P<use>.*?)\s*$", re.IGNORECASE)
 
 
@@ -195,7 +202,20 @@ def read_quiz_feedback_file(
         canvas_id = read_canvas_id(header["canvas_user_id"], "canvas_user_id", problems, path.name)
     by_number = {q.number: q for q in questions}
     grades: dict[int, QuestionGrade] = {}
+    fudge_points: float | None = None
+    fudge_sections = 0
     for heading, content in split_sections(body):
+        if fudge := _FUDGE.match(heading.strip()):
+            fudge_sections += 1
+            if fudge_sections == 2:
+                problems.append(f"{path.name}: has two Fudge points sections")
+            try:
+                fudge_points = float(fudge["points"])
+            except ValueError:
+                problems.append(
+                    f"{path.name}: '{heading.strip()}' needs a number of points, like 'Fudge points: -3'"
+                )
+            continue
         grade = _question_grade(heading, content, by_number, problems, path.name)
         if grade is not None:
             if grade.question.number in grades:
@@ -204,7 +224,7 @@ def read_quiz_feedback_file(
     if problems or canvas_id is None:
         return None, problems
     name = header.get("student", "").strip() or path.stem
-    return QuizFeedbackFile(path, name, canvas_id, [grades[n] for n in sorted(grades)]), []
+    return QuizFeedbackFile(path, name, canvas_id, [grades[n] for n in sorted(grades)], fudge_points), []
 
 
 def _question_grade(
@@ -309,10 +329,12 @@ class PlannedQuizGrade:
     changes: list[QuestionChange]
     kept: list[QuestionGrade]  # questions whose existing score stays, as the file says
     released: bool  # students can already see this submission's grade
+    fudge_points: float | None = None  # the file's fudge points, when they differ from Canvas's
+    fudge_was: float = 0  # the fudge points Canvas holds now
 
     @property
     def changed(self) -> bool:
-        return bool(self.changes)
+        return bool(self.changes) or self.fudge_points is not None
 
     @property
     def is_regrade(self) -> bool:
@@ -365,6 +387,7 @@ def plan_quiz_upload(
 def _plan(f: QuizFeedbackFile, attempt: QuizAttempt, quiz_submission: dict[str, Any]) -> PlannedQuizGrade:
     changes: list[QuestionChange] = []
     kept: list[QuestionGrade] = []
+    fudge_was = float(quiz_submission.get("fudge_points") or 0)
     for grade in f.grades:
         old = attempt.questions.get(grade.question.id)
         if old is not None and old.scored and grade.use == USE_EXISTING:
@@ -379,6 +402,8 @@ def _plan(f: QuizFeedbackFile, attempt: QuizAttempt, quiz_submission: dict[str, 
         changes=changes,
         kept=kept,
         released=attempt.raw.get("posted_at") is not None and attempt.raw.get("score") is not None,
+        fudge_points=f.fudge_points if f.fudge_points is not None and abs(f.fudge_points - fudge_was) > 1e-6 else None,
+        fudge_was=fudge_was,
     )
 
 
@@ -388,13 +413,19 @@ def _same_text(a: str, b: str) -> bool:
 
 
 def send_quiz_grade(client: CanvasClient, course: Course, assignment: Assignment, planned: PlannedQuizGrade) -> None:
-    """Each changed question's score and comment, in one update to the student's quiz submission."""
-    questions = {
-        str(c.grade.question.id): {"score": c.grade.score, "comment": c.grade.comment.strip()} for c in planned.changes
-    }
+    """Each changed question's score and comment, and any changed fudge
+    points, in one update to the student's quiz submission."""
+    update: dict[str, Any] = {"attempt": planned.attempt}
+    if planned.fudge_points is not None:
+        update["fudge_points"] = planned.fudge_points
+    if planned.changes:
+        update["questions"] = {
+            str(c.grade.question.id): {"score": c.grade.score, "comment": c.grade.comment.strip()}
+            for c in planned.changes
+        }
     client.put(
         f"/courses/{course.id}/quizzes/{_quiz_id(assignment)}/submissions/{planned.quiz_submission_id}",
-        {"quiz_submissions": [{"attempt": planned.attempt, "questions": questions}]},
+        {"quiz_submissions": [update]},
     )
 
 

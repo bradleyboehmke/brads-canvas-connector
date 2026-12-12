@@ -821,6 +821,8 @@ def confirm_and_send_quiz(
             click.echo(f"    Question {q.number}: {format_score(c.grade.score)} / {q.points:g} ({c.was})")
             if dry_run and c.grade.comment.strip():
                 click.echo(indent(c.grade.comment.strip(), 6))
+        if p.fudge_points is not None:
+            click.echo(f"    Fudge points: {format_score(p.fudge_points)} (was {format_score(p.fudge_was)})")
         for k in p.kept:
             click.echo(f"    Question {k.question.number}: keeps the existing score")
     drafts = [p for p in planned if p.changed and not p.released]
@@ -857,7 +859,7 @@ def confirm_and_send_quiz(
         for p in regrades
         if click.confirm(
             f"{p.name}'s grade in {course.qualified_name} is already Released. Change "
-            f"{plural(len(p.changes), 'question')} the student can see?"
+            f"{released_change(p)} the student can see?"
         )
     ]
     if not drafts and not approved:
@@ -872,6 +874,14 @@ def confirm_and_send_quiz(
     )
     if drafts:
         click.echo(f"Check them in SpeedGrader, then run `canvas release-grades {course.short_name} {assignment.id}`.")
+
+
+def released_change(p: PlannedQuizGrade) -> str:
+    """What an upload would change in a Released quiz grade, as words."""
+    parts = [plural(len(p.changes), "question")] if p.changes else []
+    if p.fudge_points is not None:
+        parts.append("the fudge points")
+    return " and ".join(parts)
 
 
 def grade_status(p: PlannedGrade) -> str:

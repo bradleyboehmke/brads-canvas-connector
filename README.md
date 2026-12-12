@@ -122,7 +122,7 @@ Use: existing                <- or draft, to replace the existing score
 ...
 ```
 
-`canvas upload` sends each changed question's score and comment to the student's quiz submission. It leaves alone a question that keeps its existing score, a question whose section you deleted, and one that already matches Canvas. A section with no score is refused. As with assignments, the quiz is switched to manual posting first, and the dry run says so.
+`Use:` appears only where Canvas held a score when the file was written, and keeps that score unless you change it to `draft`. A section without it replaces whatever Canvas holds, such as an earlier upload. `canvas upload` sends each changed question's score and comment to the student's quiz submission. It leaves alone a question that keeps its existing score, a question whose section you deleted, and one that already matches Canvas. A section with no score is refused. As with assignments, the quiz is switched to manual posting first, and the dry run says so.
 
 `canvas matches` compares every student's essay answers with every other student's across an Offering, from the downloaded `quiz-answers.md` files. It writes the pairs whose wording overlaps to `matches.md` in each Course's assignment folder, and prints counts only:
 

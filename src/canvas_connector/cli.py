@@ -436,10 +436,10 @@ def matches(context: CommandContext, course: str, assignment: str, term: str | N
     text = report(groups, name, threshold, len(answers))
     for folder in folders:
         (folder / REPORT_FILE).write_text(text, encoding="utf-8")
-    questions = len({a.number for a in answers})
+    questions = len({a.question for a in answers})
     pairs = sum(len(g.pairs) for g in groups)
     click.echo(
-        f"Compared {plural(len(answers), 'answer')} to {plural(questions, 'Hand-graded question')} across "
+        f"Compared {plural(len(answers), 'answer')} to {plural(questions, 'essay question')} across "
         f"{plural(len(found_courses), 'Course')}: {plural(pairs, 'pair')} over the threshold, "
         f"in {plural(len(groups), 'group')}."
     )

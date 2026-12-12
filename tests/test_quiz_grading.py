@@ -340,7 +340,7 @@ def test_matches_lists_near_copies_across_the_offering_in_student_data_and_print
     assert "Question 3" not in report
     for name in ("Quinn", "Park", "Chen"):
         assert name not in result.stdout
-    assert "Compared 8 answers to 2 Hand-graded questions across 2 Courses" in result.stdout
+    assert "Compared 8 answers to 2 essay questions across 2 Courses" in result.stdout
     assert "3 pairs over the threshold, in 1 group" in result.stdout
 
 
@@ -351,3 +351,51 @@ def test_the_threshold_moves_the_cutoff(offering: FakeCanvas, data_dir: Path) ->
     assert "Quinn, Avery" in report and "Chen, Lee" in report, "a one-word edit overlaps 0.89"
     assert "Park, Sky" not in report, "two edits overlap 0.76 and 0.65"
     assert "1 pair over the threshold, in 1 group" in result.stdout
+
+
+def test_a_comment_canvas_stored_with_different_spacing_still_matches(grading: FakeCanvas, data_dir: Path) -> None:
+    avery, jordan, _ = grading.routes["/courses/102/assignments/5005/submissions"]
+    avery["submission_history"][0]["submission_data"] = [
+        scored(61, 4), scored(62, 5, "Name a second\r\nlimitation. "), scored(63, 25, "Good AUC.")]
+    jordan["submission_history"][0]["submission_data"] = [scored(61, 4, "Add numbers."), scored(62, 6, "Thorough.")]
+    result = run(grading, data_dir, "upload", "bana4080-002", "Final Project Quiz", "--yes")
+    assert result.exit_code == 0, result.output
+    assert grading.writes() == [], result.output
+
+
+def test_a_criteria_line_that_cannot_be_read_is_a_problem(grading: FakeCanvas, data_dir: Path) -> None:
+    (feedback_dir(data_dir) / "ellis-jordan.md").write_text(JORDAN.replace("(4/6)\n", "(4/6)\n\n- Evidence 2/2\n"))
+    result = run(grading, data_dir, "upload", "bana4080-002", "Final Project Quiz", "--yes")
+    assert result.exit_code != 0
+    assert "ellis-jordan.md: Question 2 has a line it can't read: '- Evidence 2/2'" in result.output
+    assert grading.writes() == []
+
+
+def test_matches_compares_the_same_question_even_when_courses_order_it_differently(
+    offering: FakeCanvas, data_dir: Path
+) -> None:
+    reordered = [QUESTIONS[0], QUESTIONS[2], QUESTIONS[1], *QUESTIONS[3:]]
+    offering.routes["/courses/101/quizzes/6001/questions"] = reordered
+    assert run(offering, data_dir, "download", "bana4080-001", "Final Project Quiz").exit_code == 0
+    result = run(offering, data_dir, "matches", "bana4080", "Final Project Quiz")
+    assert result.exit_code == 0, result.output
+    report = (data_dir / "26FS" / "bana4080-002-full" / "final-project-quiz" / "matches.md").read_text()
+    assert "Park, Sky (bana4080-001)" in report and "Quinn, Avery (bana4080-002)" in report
+    assert "3 pairs over the threshold, in 1 group" in result.stdout
+
+
+def test_matches_keeps_a_students_own_quoted_lines(offering: FakeCanvas, data_dir: Path) -> None:
+    answers = data_dir / "26FS" / "bana4080-001-full" / "final-project-quiz" / "submissions"
+    for path in answers.glob("*/quiz-answers.md"):
+        path.write_text(path.read_text().replace(NEAR_COPY, "Intro line.\n\n> " + NEAR_COPY))
+    result = run(offering, data_dir, "matches", "bana4080", "Final Project Quiz")
+    assert "3 pairs over the threshold" in result.stdout, result.output
+
+
+def test_a_comment_edited_after_an_upload_is_sent_again(grading: FakeCanvas, data_dir: Path) -> None:
+    _, jordan, _ = grading.routes["/courses/102/assignments/5005/submissions"]
+    jordan["submission_history"][0]["submission_data"] = [scored(61, 4, "Add numbers."), scored(62, 6, "Thorugh.")]
+    result = run(grading, data_dir, "upload", "bana4080-002", "Final Project Quiz", "--yes")
+    assert result.exit_code == 0, result.output
+    questions = sent(grading)["/courses/102/quizzes/6001/submissions/7012"]["quiz_submissions"][0]["questions"]
+    assert questions == {"62": {"score": 6.0, "comment": "Thorough."}}, "a section with no Use line was ours to change"

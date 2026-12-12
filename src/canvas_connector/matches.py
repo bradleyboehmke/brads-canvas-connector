@@ -1,5 +1,5 @@
-"""The Matching answers check: every student's answer to each Hand-graded quiz
-question compared with every other student's answer to that question, across
+"""The Matching answers check: every student's answer to each essay question
+of a quiz compared with every other student's answer to that question, across
 an Offering, read from the ``quiz-answers.md`` files ``canvas download`` saved.
 
 Each answer is broken into overlapping runs of words (shingles). A pair's
@@ -81,7 +81,7 @@ def _answer_text(lines: list[str]) -> str:
     for line in lines:
         if line == COMMENT:
             break
-        if not line.startswith(">"):
+        if answer or not line.startswith(">"):  # the question is quoted above the answer
             answer.append(line)
     text = "\n".join(answer)
     return "" if text == "(no answer)" else text
@@ -90,12 +90,13 @@ def _answer_text(lines: list[str]) -> str:
 def find_matches(answers: list[Answer], threshold: float = DEFAULT_THRESHOLD) -> list[MatchGroup]:
     """Every pair of answers to the same question whose overlap is at least
     ``threshold``, grouped so students linked through any pair share a group."""
-    by_question: dict[int, list[Answer]] = {}
-    for a in answers:
-        by_question.setdefault(a.number, []).append(a)
+    by_question: dict[str, list[Answer]] = {}
+    for a in answers:  # by name: each Course may order the questions differently
+        by_question.setdefault(a.question, []).append(a)
     groups: list[MatchGroup] = []
-    for number in sorted(by_question):
-        same = by_question[number]
+    for question in sorted(by_question, key=lambda q: min(a.number for a in by_question[q])):
+        same = by_question[question]
+        number = min(a.number for a in same)
         shingles = {a.student: _shingles(a.text) for a in same}
         pairs = [
             Pair(a.student, b.student, overlap)

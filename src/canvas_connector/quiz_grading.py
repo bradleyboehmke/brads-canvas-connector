@@ -10,8 +10,8 @@ Hand-graded question::
     - Quantitative evidence: 2/2        (optional: the Grading guide's criteria)
     - Business communication: 1/2
 
-    Existing score: 6                   (only when Canvas already holds a score)
-    Use: existing                       (existing or draft)
+    Existing score: 6                   (only when Canvas held a score when
+    Use: existing                        the file was written: existing or draft)
 
     ### Comment to student
     ...
@@ -20,6 +20,8 @@ Hand-graded question::
 
 Canvas doesn't know a Grading guide's criteria, so they are only checked to
 add up to the question's score; only the score and the comment reach Canvas.
+A section with no Use line had no score in Canvas when it was written, so any
+score Canvas holds now came from an earlier upload, and the file's replaces it.
 """
 
 from __future__ import annotations
@@ -159,7 +161,7 @@ class QuestionGrade:
     question: QuizQuestion
     score: float
     comment: str
-    use: str  # USE_EXISTING or USE_DRAFT: which score wins when Canvas already holds one
+    use: str  # USE_EXISTING or USE_DRAFT: which score wins when Canvas already holds one (draft with no Use line)
 
 
 @dataclass(frozen=True)
@@ -235,7 +237,7 @@ def _question_grade(
         problems.append(f"{file}: {what} gives {format_score(score)}, outside 0-{question.points:g}")
     lead, subsections = _subsections(content)
     _check_criteria(lead, score, what, problems, file)
-    use = USE_EXISTING
+    use = USE_DRAFT
     for line in lead.splitlines():
         if found := _USE.match(line.strip()):
             use = found["use"].lower()
@@ -265,6 +267,8 @@ def _check_criteria(lead: str, score: float, what: str, problems: list[str], fil
     for line in lead.splitlines():
         criterion = _CRITERION.match(line.strip())
         if criterion is None:
+            if line.strip().startswith(("- ", "* ")):
+                problems.append(f"{file}: {what} has a line it can't read: '{line.strip()}'")
             continue
         found = True
         name = criterion["name"]
@@ -365,7 +369,7 @@ def _plan(f: QuizFeedbackFile, attempt: QuizAttempt, quiz_submission: dict[str, 
         old = attempt.questions.get(grade.question.id)
         if old is not None and old.scored and grade.use == USE_EXISTING:
             kept.append(grade)
-        elif old is None or not old.scored or old.points != grade.score or old.comment != grade.comment.strip():
+        elif old is None or not old.scored or old.points != grade.score or not _same_text(old.comment, grade.comment):
             changes.append(QuestionChange(grade, old))
     return PlannedQuizGrade(
         name=f.name,
@@ -376,6 +380,11 @@ def _plan(f: QuizFeedbackFile, attempt: QuizAttempt, quiz_submission: dict[str, 
         kept=kept,
         released=attempt.raw.get("posted_at") is not None and attempt.raw.get("score") is not None,
     )
+
+
+def _same_text(a: str, b: str) -> bool:
+    """Whether two comments say the same thing, however Canvas spaced or wrapped them."""
+    return a.split() == b.split()
 
 
 def send_quiz_grade(client: CanvasClient, course: Course, assignment: Assignment, planned: PlannedQuizGrade) -> None:

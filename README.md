@@ -130,6 +130,13 @@ Use: existing                <- or draft, to replace the existing score
 canvas matches bana4080 "Final Project Quiz"                   # --threshold 0.5 by default
 ```
 
+`canvas notebooks` runs the Notebook check on one Course's downloaded notebook uploads, without running any notebook. It finds notebooks by their contents (a file uploaded without `.ipynb` still counts), lists who did not submit, who uploaded no file and who uploaded something that isn't a notebook, and gives each notebook's code cells, cells never run, places run out of order, error outputs, headings and question labels, with flags on clear problems. The report goes to `notebooks.md` in the assignment folder; only counts are printed. The `check-notebooks` skill turns it into a review with proposed deductions for you to decide.
+
+```bash
+canvas notebooks bana4080-001 "Final Project Quiz" --questions 1-36   # flags notebooks labeling under half of questions 1-36
+canvas notebooks bana4080-001 "Final Project Quiz" --json             # the same facts as JSON
+```
+
 To write to one student without touching their grade, put the message in a file and use `canvas comment`. It shows the student, the assignment and the whole message, and asks first. On an assignment whose grades wait for a Release, Canvas holds the comment until then; otherwise the student sees it at once.
 
 ```bash

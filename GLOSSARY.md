@@ -64,6 +64,10 @@ _Avoid_: Manual question, open-ended question
 Two or more students' answers to the same question whose wording overlaps far beyond what shared results explain. Flagged for Brad to look at; what it means is his decision.
 _Avoid_: Plagiarism, cheating, copy
 
+**Notebook check**:
+Reading every student's uploaded notebook, without running it, for the assignment's minimal requirements (headers, executed cells, labeled questions, no errors), and listing who uploaded none. Clear failures go to Brad, who decides any deduction.
+_Avoid_: Notebook grading, notebook audit
+
 **Feedback file**:
 The record of one submission's grade: total score, points and comments per rubric criterion, and overall feedback. For a group assignment there is one per group.
 _Avoid_: Grade sheet, comments file

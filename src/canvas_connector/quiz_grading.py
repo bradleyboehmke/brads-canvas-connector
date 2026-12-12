@@ -180,7 +180,7 @@ class QuizFeedbackFile:
 
 _QUESTION = re.compile(r"^Question\s+(?P<number>\d+)\b")
 _CRITERION = re.compile(r"^[-*]\s+(?P<name>.+?):\s*(?P<earned>[^:/]*?)\s*/\s*(?P<possible>[^:/]*?)\s*$")
-_FUDGE = re.compile(r"^fudge points\s*:\s*(?P<points>.*?)\s*$", re.IGNORECASE)
+FUDGE_HEADING = re.compile(r"^fudge points\s*:\s*(?P<points>.*?)\s*$", re.IGNORECASE)
 _USE = re.compile(r"^use:\s*(?P<use>.*?)\s*$", re.IGNORECASE)
 
 
@@ -205,7 +205,7 @@ def read_quiz_feedback_file(
     fudge_points: float | None = None
     fudge_sections = 0
     for heading, content in split_sections(body):
-        if fudge := _FUDGE.match(heading.strip()):
+        if fudge := FUDGE_HEADING.match(heading.strip()):
             fudge_sections += 1
             if fudge_sections == 2:
                 problems.append(f"{path.name}: has two Fudge points sections")

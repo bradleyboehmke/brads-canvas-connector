@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="340" viewBox="0 0 960 340" role="img" aria-label="Canvassistant, Brad's Virtual TA: a team of TAs that publish, collect, screen and reply, so students hear back sooner">
+  <defs><g id="ta"><circle cx="0" cy="-9" r="6"/><path d="M-10 8 q0 -11 10 -11 q10 0 10 11 z"/></g></defs>
+  <rect width="960" height="340" rx="18" fill="#FAF7F2"/>
+  <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="40" y="62" font-size="40" font-weight="800" fill="#1F2328">Canvas<tspan fill="#E00122">sistant</tspan></text>
+    <text x="330" y="60" font-size="22" font-weight="600" fill="#4A4F55">Brad's Virtual TA</text>
+    <text x="40" y="94" font-size="17" fill="#6B7075">A team of TAs on every Canvas chore, so students hear back sooner.</text>
+    <line x1="100" y1="190" x2="850" y2="190" stroke="#C9C4BC" stroke-width="4"/>
+    <polyline points="790,178 806,190 790,202" fill="none" stroke="#C9C4BC" stroke-width="4" stroke-linejoin="round"/>
+    <!-- TA clusters -->
+    <g fill="#4A4F55">
+      <use href="#ta" x="88" y="140"/><use href="#ta" x="112" y="140"/>
+      <use href="#ta" x="268" y="140"/><use href="#ta" x="292" y="140"/>
+      <use href="#ta" x="448" y="140"/><use href="#ta" x="472" y="140"/>
+      <use href="#ta" x="628" y="140"/><use href="#ta" x="652" y="140"/>
+    </g>
+    <g fill="#FFFFFF" stroke="#1F2328" stroke-width="3">
+      <circle cx="100" cy="190" r="26"/><circle cx="280" cy="190" r="26"/><circle cx="460" cy="190" r="26"/><circle cx="640" cy="190" r="26"/>
+    </g>
+    <circle cx="860" cy="190" r="44" fill="#E00122"/>
+    <g fill="#FFFFFF"><use href="#ta" x="846" y="196"/><use href="#ta" x="874" y="196"/><use href="#ta" x="860" y="184" transform="translate(0,0)"/></g>
+    <g font-size="22" font-weight="700" text-anchor="middle" fill="#1F2328">
+      <text x="100" y="198">1</text><text x="280" y="198">2</text><text x="460" y="198">3</text><text x="640" y="198">4</text>
+    </g>
+    <g font-size="18" font-weight="700" text-anchor="middle" fill="#1F2328">
+      <text x="100" y="246">Publish</text><text x="280" y="246">Collect</text><text x="460" y="246">Screen</text><text x="640" y="246">Reply</text>
+      <text x="860" y="262" fill="#E00122">Students</text>
+    </g>
+    <g font-size="14" text-anchor="middle" fill="#6B7075">
+      <text x="100" y="268">pages, quizzes,</text><text x="100" y="286">announcements</text>
+      <text x="280" y="268">submissions,</text><text x="280" y="286">comments, answers</text>
+      <text x="460" y="268">missed requirements,</text><text x="460" y="286">right away</text>
+      <text x="640" y="268">a note to each</text><text x="640" y="286">student who needs one</text>
+      <text x="860" y="284">hear back sooner</text>
+    </g>
+    <text x="40" y="324" font-size="13" fill="#8A8F94">Every section at once. Brad reviews before anything reaches a student.</text>
+  </g>
+</svg>

@@ -4,6 +4,8 @@ A Classic Quiz has no Canvas rubric: each Hand-graded question (an essay, a file
 
 ## Where things live
 
+The reasons are in ADR 0003 in this repo.
+
 - **The Grading guide** stays in the Course repo, next to the project details it grades (for BANA 4080, `ds-ai-field-guide`, in the project's folder), under a name the repo ignores. Read it there. The only change it ever gets is a section Brad approves in step 1.
 - **The connector** (this repo) holds the `canvas` commands and this skill, and nothing about students or grades.
 - **Every result** goes in the assignment's folder under `$CANVAS_DATA_DIR`: Feedback files, `matches.md`, your write-up of each listed pair, the TA comparison, flags, the Grading summary, and anything a subagent writes. Nothing about a student's grade goes in either repo or in memory.

@@ -1,6 +1,6 @@
 # Curved AUC question: design
 
-Date: 2026-12-12. Status: approach (A) approved by Brad; open questions answered; design awaiting his review.
+Date: 2026-12-12. Status: approach (A) approved by Brad; design approved by Brad 2026-12-12.
 
 ## Intent
 
@@ -121,7 +121,7 @@ Reads the Q*N* sections of a Course's Feedback files and writes each score into 
 - Refuses while any student is `needs recovery`, and lists them.
 - Section average and best come from every student with an AUC (`valid`, `valid, format penalty`, `recovered`).
 - Score = clip(25 + 5 × (AUC − average) / (best − average), 15, 30), minus the format penalty, then floored at 15. `unrecoverable` gets 15 and `missing` gets 0. If every AUC is equal, everyone with an AUC gets 25.
-- Scores are rounded to 2 decimals. The defaults are this project's numbers; `--base 25 --spread 5 --floor 15 --top 30 --unrecoverable 15` change them for another competition. The format penalty comes from each file's `Format penalty` line.
+- Scores are rounded to 4 decimals, so close AUCs still separate. (Brad's call.) The defaults are this project's numbers; `--base 25 --spread 5 --floor 15 --top 30 --unrecoverable 15` change them for another competition. The format penalty comes from each file's `Format penalty` line.
 - `--dry-run` prints the table without writing.
 - Adds a "Question N (curved)" section to the Grading summary: average, best, the score distribution, and each penalty or special status.
 - Re-running after a change rewrites the headings. That is safe: the curve depends only on recorded AUCs.

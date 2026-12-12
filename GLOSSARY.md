@@ -64,6 +64,10 @@ _Avoid_: Manual question, open-ended question
 Points added to or taken off a quiz's total score, outside any question, as in SpeedGrader's Fudge Points box. A Notebook check deduction on a quiz goes here.
 _Avoid_: Adjustment, penalty, bonus
 
+**Format penalty**:
+Points taken off one question's score because the student's file had to be fixed before it could be scored, such as predictions recovered from a spreadsheet or sent in the wrong layout. It stays inside that question's score and is never Fudge points.
+_Avoid_: Deduction (the Notebook check's word for Fudge points), fudge
+
 **Matching answers**:
 Two or more students' answers to the same question whose wording overlaps far beyond what shared results explain. Flagged for Brad to look at; what it means is his decision.
 _Avoid_: Plagiarism, cheating, copy

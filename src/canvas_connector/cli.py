@@ -453,8 +453,11 @@ def matches(context: CommandContext, course: str, assignment: str, term: str | N
 @click.argument("assignment")
 @term_option
 @click.option("--questions", metavar="RANGE", help="The question numbers a notebook should label, e.g. 1-36.")
+@click.option("--json", "as_json", is_flag=True, help="Print each student's notebook facts as JSON instead of counts.")
 @pass_context
-def notebooks(context: CommandContext, course: str, assignment: str, term: str | None, questions: str | None) -> None:
+def notebooks(
+    context: CommandContext, course: str, assignment: str, term: str | None, questions: str | None, as_json: bool
+) -> None:
     """Check every downloaded notebook of an assignment, without running any.
 
     Lists who uploaded no notebook and, for each notebook, the facts a tidy
@@ -477,6 +480,10 @@ def notebooks(context: CommandContext, course: str, assignment: str, term: str |
     (folder / nb.REPORT_FILE).write_text(
         nb.report(students, missing, found_assignment.name, found_course.short_name, expected), encoding="utf-8"
     )
+    if as_json:
+        facts = nb.as_json(students, missing, found_assignment.name, found_course.short_name)
+        click.echo(json.dumps(facts, indent=2))
+        return
     with_notebook = sum(1 for s in students if s.notebooks)
     click.echo(
         f"Checked {plural(len(students), 'submission')}: {with_notebook} with a notebook, "

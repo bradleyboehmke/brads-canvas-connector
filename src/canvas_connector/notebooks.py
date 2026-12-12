@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -220,3 +220,26 @@ def report(students: list[StudentNotebooks], missing: list[str], assignment: str
 
 def _comment_note(s: StudentNotebooks) -> str:
     return f" (notebook attached to a comment: {', '.join(s.comment_notebooks)})" if s.comment_notebooks else ""
+
+
+def as_json(students: list[StudentNotebooks], missing: list[str], assignment: str, course: str) -> dict[str, Any]:
+    return {
+        "assignment": assignment,
+        "course": course,
+        "did_not_submit": missing,
+        "students": [
+            {
+                "student": s.student,
+                "folder": s.folder,
+                "flags": list(s.flags),
+                "other_files": list(s.other_files),
+                "comment_notebooks": list(s.comment_notebooks),
+                "notebooks": [
+                    {**asdict(nb), "errors": list(nb.errors), "headings": list(nb.headings), "labels": sorted(nb.labels)}
+                    for nb in s.notebooks
+                ],
+            }
+            for s in students
+        ],
+    }
+

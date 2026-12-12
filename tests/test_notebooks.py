@@ -233,3 +233,20 @@ def test_a_flagged_notebook_gets_its_heading_outline(fake: FakeCanvas, data_dir:
     _, report = notebooks(fake, data_dir, folder)
     outline = report.split("### Quinn, Avery")[1]
     assert "# Only heading" in outline
+
+
+def test_json_prints_the_facts_for_the_skill(fake: FakeCanvas, data_dir: Path, folder: Path) -> None:
+    put(folder, "quinn-avery", "nb.ipynb", notebook(
+        md("# Part 1\n## Q1"), code("# Question 2\nprint(q)", 1, error("NameError"))))
+    result = run(fake, data_dir, "notebooks", "bana4080-002", "Final Project Quiz", "--json")
+    assert result.exit_code == 0, result.output
+    facts = json.loads(result.stdout)
+    assert facts["course"] == "bana4080-002" and facts["assignment"] == "Final Project Quiz"
+    assert facts["did_not_submit"] == ["Moss, Riley"]
+    avery = next(s for s in facts["students"] if s["student"] == "Quinn, Avery")
+    (nb,) = avery["notebooks"]
+    assert nb["errors"] == ["NameError"] and nb["labels"] == [1, 2] and nb["readable"] is True
+    assert "1 error outputs (NameError)" in avery["flags"]
+    jordan = next(s for s in facts["students"] if s["student"] == "Ellis, Jordan")
+    assert jordan["notebooks"] == [] and jordan["flags"] == ["no notebook"]
+    assert (folder / "notebooks.md").is_file()

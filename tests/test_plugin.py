@@ -84,3 +84,4 @@ def test_the_grading_skill_sends_a_quiz_to_its_own_branch() -> None:
     for step in ("Grading guide", "canvas matches", "TA comparison"):
         assert step in branch
     assert "—" not in branch
+    assert "$CANVAS_DATA_DIR" in branch, "the branch says every result goes in the Student data folder"

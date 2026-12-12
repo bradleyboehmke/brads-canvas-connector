@@ -21,19 +21,25 @@ from canvas_connector.gradebook import download_gradebook, plan_score_upload
 from canvas_connector.grading import (
     PlannedGrade,
     draft_grade_count,
+    feedback_folder,
     format_score,
     keep_grades_as_drafts,
     plan_feedback_upload,
     release_grades,
     send_comment,
     send_grade,
+    split_header,
     write_blank_feedback,
 )
 from canvas_connector import notebooks as nb
+from canvas_connector import predictions as pr
 from canvas_connector.matches import DEFAULT_THRESHOLD, REPORT_FILE, Answer, find_matches, read_answers, report
 from canvas_connector.quiz_grading import (
     PlannedQuizGrade,
+    QuizQuestion,
+    hand_graded_questions,
     plan_quiz_upload,
+    quiz_attempts,
     send_quiz_grade,
     write_blank_quiz_feedback,
 )
@@ -494,6 +500,208 @@ def notebooks(
         f"{len(students) - with_notebook} with no notebook file, {len(missing)} did not submit."
     )
     click.echo(f"Wrote {folder / nb.REPORT_FILE}")
+
+
+def labels_options(f: Callable[..., Any]) -> Callable[..., Any]:
+    for option in reversed([
+        click.option("--question", "question", type=int, required=True,
+                     help="The Predictions question's number in the quiz, as `canvas feedback` numbers it."),
+        click.option("--labels", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True,
+                     help="The hidden labels: a CSV with one row per test customer, in test-set order."),
+        click.option("--label-column", default="Status", show_default=True, help="The labels' column."),
+        click.option("--positive", default="Left", show_default=True, help="The label of the positive class."),
+    ]):
+        f = option(f)
+    return f
+
+
+class PredictionsSetup:
+    """What both predictions commands read: the Course, the quiz, the question,
+    the labels, and each student's Feedback file and downloaded folder."""
+
+    def __init__(
+        self, context: CommandContext, course: str, assignment: str, term: str | None, question: int,
+        labels: Path, label_column: str, positive: str,
+    ) -> None:
+        if not pr.is_ignored_or_outside_repo(labels):
+            raise click.ClickException(
+                f"The labels file {labels} is inside a git repository that doesn't ignore it, so it could be "
+                "committed. Add it to that repository's .gitignore first."
+            )
+        root = student_data_folder(os.environ)
+        self.course = context.catalog.resolve_one(course, term)
+        self.assignment = find_assignment(context.client, self.course, assignment)
+        if self.assignment.quiz_id is None:
+            raise click.ClickException(f"{self.assignment.name} is not a quiz; a Predictions question is a quiz question.")
+        self.folder = assignment_folder(root, self.course, self.assignment)
+        if not (self.folder / "submissions").is_dir():
+            raise click.ClickException(
+                f"No downloaded submissions in {self.folder}. Run `canvas download {self.course.short_name} "
+                f"{self.assignment.id}` first."
+            )
+        questions = hand_graded_questions(context.client, self.course, self.assignment)
+        found = next((q for q in questions if q.number == question), None)
+        if found is None:
+            known = ", ".join(str(q.number) for q in questions)
+            raise click.ClickException(
+                f"Question {question} is not a Hand-graded question of {self.assignment.name} (those are {known})."
+            )
+        self.question: QuizQuestion = found
+        self.labels = pr.read_labels(labels, label_column, positive)
+        feedback = feedback_folder(root, self.course, self.assignment)
+        self.feedback = sorted(p for p in feedback.glob("*.md") if not p.name.startswith(".")) if feedback.is_dir() else []
+        if not self.feedback:
+            raise click.ClickException(
+                f"No Feedback files in {feedback}. Run `canvas feedback {self.course.short_name} "
+                f"{self.assignment.id}` first."
+            )
+
+    def submission(self, feedback_file: Path) -> Path:
+        return self.folder / "submissions" / feedback_file.stem
+
+    def score(self, feedback_file: Path) -> pr.Result:
+        recovered = pr.recovered_folder(self.folder, self.question.number) / f"{feedback_file.stem}.csv"
+        return pr.score_student(self.submission(feedback_file), recovered, self.labels, self.question.number)
+
+
+@cli.command()
+@click.argument("course")
+@click.argument("assignment")
+@labels_options
+@term_option
+@pass_context
+def predictions(
+    context: CommandContext, course: str, assignment: str, question: int, labels: Path, label_column: str,
+    positive: str, term: str | None,
+) -> None:
+    """Score a quiz's Predictions question by ROC AUC against hidden labels.
+
+    For each student, uses the first of: a CSV uploaded to the question; a CSV
+    attached to a submission comment; a recovered file in
+    grading-work/q<N>-recovered/<student>.csv. The last two cost the Format
+    penalty. Records the AUC, status, Format penalty and notes in the question's
+    section of each Feedback file, leaving its score, comment and notes alone,
+    and writes q<N>-predictions.md in the assignment folder. Only counts are
+    printed. Score the section with `canvas curve`.
+    """
+    setup = PredictionsSetup(context, course, assignment, term, question, labels, label_column, positive)
+    q = setup.question
+    existing = {
+        a.submission.submitter.canvas_id: a.questions.get(q.id)
+        for a in quiz_attempts(context.client, setup.course, setup.assignment)
+    }
+    done: list[pr.StudentResult] = []
+    skipped = 0
+    for path in setup.feedback:
+        if not setup.submission(path).is_dir():
+            skipped += 1
+            continue
+        header, _ = split_header(path.read_text(encoding="utf-8"))
+        header = header or {}
+        try:
+            canvas_id: int | None = int(header.get("canvas_user_id", ""))
+        except ValueError:
+            canvas_id = None
+        canvas_now = existing.get(canvas_id) if canvas_id is not None else None
+        written = pr.write_result(path, q, setup.score(path), canvas_now)
+        done.append(pr.StudentResult(header.get("student") or path.stem, path.stem, written))
+    report_path = setup.folder / pr.REPORT_FILE.format(question=q.number)
+    report_path.write_text(
+        pr.report(done, setup.assignment.name, setup.course.qualified_name, q), encoding="utf-8"
+    )
+    click.echo(f"Scored {plural(len(done), 'submission')}: {pr.counts_line([d.result for d in done])}.")
+    if skipped:
+        click.echo(f"Skipped {plural(skipped, 'Feedback file')} with no downloaded submission.")
+    click.echo(f"Wrote {report_path}")
+
+
+@cli.command("curve")
+@click.argument("course")
+@click.argument("assignment")
+@labels_options
+@click.option("--base", type=float, default=pr.CurveSettings.base, show_default=True, help="Points for an AUC at the Course average.")
+@click.option("--spread", type=float, default=pr.CurveSettings.spread, show_default=True, help="Points between the average and the best AUC.")
+@click.option("--floor", type=float, default=pr.CurveSettings.floor, show_default=True, help="The fewest points for anyone with an AUC.")
+@click.option("--top", type=float, default=pr.CurveSettings.top, show_default=True, help="The most points.")
+@click.option("--unrecoverable", type=float, default=pr.CurveSettings.unrecoverable, show_default=True,
+              help="Points for a file whose predictions can't be recovered.")
+@click.option("--average", type=float, help="A frozen Course average AUC, given with --best, from the Grading summary.")
+@click.option("--best", type=float, help="A frozen Course best AUC, given with --average.")
+@click.option("--dry-run", is_flag=True, help="Print the curve's table, and write nothing.")
+@term_option
+@pass_context
+def curve_command(
+    context: CommandContext, course: str, assignment: str, question: int, labels: Path, label_column: str,
+    positive: str, base: float, spread: float, floor: float, top: float, unrecoverable: float,
+    average: float | None, best: float | None, dry_run: bool, term: str | None,
+) -> None:
+    """Curve a Course's Predictions question and score each Feedback file.
+
+    Reads what `canvas predictions` recorded, recomputes each AUC at full
+    precision from the same files, and writes each score into the question's
+    heading: min(top, max(floor, base + spread x (AUC - average) / (best -
+    average))), less 2 for a Format penalty and never below floor;
+    unrecoverable gets --unrecoverable and missing gets 0. Refuses while any
+    student needs Recovery. Writes the curve to the Grading summary; give its
+    --average and --best to score a late file without moving anyone else.
+    Only counts and an unnamed table are printed.
+    """
+    if (average is None) != (best is None):
+        raise click.UsageError("Give --average and --best together, to reuse a frozen curve.")
+    setup = PredictionsSetup(context, course, assignment, term, question, labels, label_column, positive)
+    q = setup.question
+    unscored: list[Path] = []
+    stale: list[Path] = []
+    results: dict[Path, pr.Result] = {}
+    for path in setup.feedback:
+        recorded = pr.read_result(path, q.number)
+        if recorded is None or not setup.submission(path).is_dir():
+            unscored.append(path)
+            continue
+        if recorded.status == pr.UNRECOVERABLE:
+            results[path] = recorded
+            continue
+        rescored = setup.score(path)
+        if not pr.still_matches(recorded, rescored):
+            stale.append(path)
+        else:
+            results[path] = rescored
+    command = f"canvas predictions {setup.course.short_name} {setup.assignment.id} --question {q.number}"
+    if unscored or stale:
+        raise click.ClickException(
+            f"{plural(len(unscored) + len(stale), 'Feedback file')} {'has' if len(unscored) + len(stale) == 1 else 'have'} "
+            f"no up-to-date result for Question {q.number}. Run `{command}` first."
+        )
+    needs = sum(1 for r in results.values() if r.status == pr.NEEDS_RECOVERY)
+    if needs:
+        raise click.ClickException(
+            f"{plural(needs, 'student')} {'needs' if needs == 1 else 'need'} recovery: see "
+            f"{setup.folder / pr.REPORT_FILE.format(question=q.number)}. Recover or mark each one, then run "
+            f"`{command}` again."
+        )
+    settings = pr.CurveSettings(base, spread, floor, top, unrecoverable)
+    frozen = (average, best) if average is not None and best is not None else None
+    by_key = {str(p): r for p, r in results.items()}
+    found = pr.curve(by_key, settings, frozen)
+    click.echo(f"Curve for Question {q.number} in {setup.course.qualified_name}: average AUC {found.average:.4f}, "
+               f"best {found.best:.4f}{' (frozen)' if frozen else ''}.")
+    rows = sorted(results.items(), key=lambda item: (-found.scores[str(item[0])], item[1].status))
+    emit_table(
+        ["STATUS", "ROC AUC", "PENALTY", "SCORE"],
+        [[r.status, f"{r.auc:.4f}" if r.auc is not None else "-", str(r.penalty),
+          format_score(found.scores[str(p)])] for p, r in rows],
+    )
+    if dry_run:
+        click.echo("Dry run: nothing written.")
+        return
+    for path in results:
+        pr.write_score(path, q.number, found.scores[str(path)])
+    summary = setup.folder / pr.SUMMARY_FILE
+    pr.replace_summary_section(
+        summary, q.number, pr.curve_section(q, by_key, found, settings, frozen is not None)
+    )
+    click.echo(f"Scored Question {q.number} in {plural(len(results), 'Feedback file')}.")
+    click.echo(f"Wrote the curve to {summary}")
 
 
 @cli.command("release-grades")

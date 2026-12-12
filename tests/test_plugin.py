@@ -46,7 +46,7 @@ def commands_in(path: Path) -> list[str]:
 
 @pytest.mark.parametrize("skill", SKILLS, ids=lambda p: p.parent.name)
 def test_every_canvas_command_a_skill_runs_exists_with_its_options(skill: Path) -> None:
-    commands = commands_in(skill)
+    commands = [c for page in sorted(skill.parent.glob("*.md")) for c in commands_in(page)]
     assert commands, f"{skill} runs no canvas commands"
     for line in commands:
         words = line.split()
@@ -75,3 +75,13 @@ def test_every_skill_also_loads_in_sessions_started_in_this_repo(skill: Path) ->
     linked = ROOT / ".claude" / "skills" / skill.parent.name
     assert linked.is_symlink(), f"{linked} should link to {skill.parent}"
     assert linked.resolve() == skill.parent.resolve()
+
+
+def test_the_grading_skill_sends_a_quiz_to_its_own_branch() -> None:
+    skill = ROOT / "skills" / "grade-assignment"
+    assert "[quiz.md](quiz.md)" in (skill / "SKILL.md").read_text()
+    branch = (skill / "quiz.md").read_text()
+    for step in ("Grading guide", "canvas matches", "TA comparison"):
+        assert step in branch
+    assert "—" not in branch
+    assert "$CANVAS_DATA_DIR" in branch, "the branch says every result goes in the Student data folder"

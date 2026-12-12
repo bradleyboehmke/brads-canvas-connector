@@ -1,6 +1,6 @@
 ---
 name: grade-assignment
-description: Grade one Canvas assignment in one guided session: download, Draft grades, Grading summary, Brad's review, upload, Release.
+description: Grade one Canvas assignment in one guided session: download, Draft grades (rubric or a quiz's Grading guide), Grading summary, Brad's review, upload, Release.
 disable-model-invocation: true
 argument-hint: <course> <assignment>
 ---
@@ -19,7 +19,7 @@ Using Claude on real student work depends on UC policy on AI tools and student d
 
 ## Steps
 
-1. **Find the assignment.** Run `canvas assignments <course>`; if the name matches more than one, ask which. Then run `canvas rubric <course> <assignment>`. Done when you know its id, points, whether it is a group assignment, and every criterion with its ratings (or that it has no rubric). Use the id from here on.
+1. **Find the assignment.** Run `canvas assignments <course>`; if the name matches more than one, ask which. Then run `canvas rubric <course> <assignment>`. Done when you know its id, points, whether it is a group assignment, and every criterion with its ratings (or that it has no rubric). Use the id from here on. If it is a quiz (its submission type is `online_quiz`), read [quiz.md](quiz.md) and follow it in place of steps 2 to 7.
 
 2. **Gather what the Course repo knows.** If the working directory is the Course repo (or one sits beside it, e.g. `uc-bana-4080`), look in its `instructor/` folder (Answer keys, rubrics, grading notes, TA guides) and at the assignment's own file for anything about this assignment. Done when you have read what exists, or found that nothing does.
 

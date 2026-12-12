@@ -157,9 +157,15 @@ def list_submissions(
     raw = client.get_all(f"/courses/{course.id}/assignments/{assignment.id}/submissions", {"include[]": include})
     if assignment.quiz_id is not None:
         raw = _with_quiz_attempts(client, course, assignment, assignment.quiz_id, raw)
+    return parse_submissions(raw, zone, by_group=assignment.graded_as_group)
+
+
+def parse_submissions(raw: list[dict[str, Any]], zone: tzinfo | None, by_group: bool) -> list[Submission]:
+    """Canvas's submissions, one per student or group, in name order, each with
+    its folder name under ``submissions/``."""
     return _with_folders(
         sorted(
-            _one_per_submitter(raw, zone, by_group=assignment.graded_as_group),
+            _one_per_submitter(raw, zone, by_group=by_group),
             key=lambda s: (s.submitter.name.lower(), s.submitter.canvas_id),
         )
     )
@@ -176,7 +182,7 @@ def _with_quiz_attempts(
     number = {int(q["id"]): n for n, q in enumerate(questions, start=1)}
     with_attempts: list[dict[str, Any]] = []
     for r in raw:
-        answers = _latest_attempt(r).get("submission_data") or []
+        answers = latest_attempt(r).get("submission_data") or []
         files: list[dict[str, Any]] = []
         uploads: dict[int, list[str]] = {}
         for answer in answers:
@@ -198,7 +204,8 @@ def _with_quiz_attempts(
 QUIZ_ANSWERS = "connector_quiz_answers"  # our key on a raw submission: never one Canvas sends
 
 
-def _latest_attempt(raw: dict[str, Any]) -> dict[str, Any]:
+def latest_attempt(raw: dict[str, Any]) -> dict[str, Any]:
+    """A quiz submission's latest attempt, from its submission history."""
     history: list[dict[str, Any]] = raw.get("submission_history") or []
     current = [h for h in history if h.get("attempt") == raw.get("attempt")]
     return (current or history or [{}])[-1]

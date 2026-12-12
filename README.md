@@ -56,7 +56,7 @@ Submissions download into the Student data folder, one folder per student (or pe
 canvas download bana4080-001 "Lab 1"   # run again any time to pick up late submissions
 ```
 
-Files a student attached to a comment on their submission are saved too, as `comment-<name>`. For a quiz, each folder also gets `quiz-answers.md`, holding the latest attempt's answers as plain text, one section per question in quiz order, and any file uploaded as an answer is saved as `question-<n>-<name>`.
+Files a student attached to a comment on their submission are saved too, as `comment-<name>`. For a quiz, each folder also gets `quiz-answers.md`, holding the latest attempt's answers as plain text, one section per question in quiz order, with each question's score (or "not scored yet") and any comment on it, and any file uploaded as an answer is saved as `question-<n>-<name>`.
 
 ```text
 $CANVAS_DATA_DIR/26FS/bana4080-001-full/lab-1-exploring-data/
@@ -99,6 +99,35 @@ canvas feedback bana4080-001 "Lab 1"           # blank Feedback files; never rep
 canvas upload bana4080-001 "Lab 1" --dry-run    # each score and comment, uploads nothing
 canvas upload bana4080-001 "Lab 1"              # Draft grades, after you confirm
 canvas release-grades bana4080-001 "Lab 1"      # every student sees their grade, after you confirm
+```
+
+A quiz has no rubric: its Hand-graded questions (essays, file uploads) each get a score and a comment. On a quiz, `canvas feedback` writes a section per Hand-graded question instead of rubric criteria, with any score Canvas already holds (a TA's, say). Lines listing a Grading guide's criteria are optional and must add up to the question's score. Notes for Brad are never uploaded:
+
+```
+## Question 16: Feature correlation (5/6)
+
+- Quantitative evidence: 2/2
+- Business communication: 1/2
+- Actionable recommendation: 2/2
+
+Existing score: 6
+Use: existing                <- or draft, to replace the existing score
+
+### Comment to student
+
+...
+
+### Notes for Brad
+
+...
+```
+
+`Use:` appears only where Canvas held a score when the file was written, and keeps that score unless you change it to `draft`. A section without it replaces whatever Canvas holds, such as an earlier upload. `canvas upload` sends each changed question's score and comment to the student's quiz submission. It leaves alone a question that keeps its existing score, a question whose section you deleted, and one that already matches Canvas. A section with no score is refused. As with assignments, the quiz is switched to manual posting first, and the dry run says so.
+
+`canvas matches` compares every student's essay answers with every other student's across an Offering, from the downloaded `quiz-answers.md` files. It writes the pairs whose wording overlaps to `matches.md` in each Course's assignment folder, and prints counts only:
+
+```bash
+canvas matches bana4080 "Final Project Quiz"                   # --threshold 0.5 by default
 ```
 
 To write to one student without touching their grade, put the message in a file and use `canvas comment`. It shows the student, the assignment and the whole message, and asks first. On an assignment whose grades wait for a Release, Canvas holds the comment until then; otherwise the student sees it at once.

@@ -100,7 +100,7 @@ class FeedbackFile:
     comment: str  # Overall Feedback and any sections after it
 
 
-_POINTS_HEADING = re.compile(r"^(?P<name>.*?)\s*\(\s*(?P<earned>[^()/]*?)\s*/\s*(?P<possible>[^()/]*?)\s*\)\s*$")
+POINTS_HEADING = re.compile(r"^(?P<name>.*?)\s*\(\s*(?P<earned>[^()/]*?)\s*/\s*(?P<possible>[^()/]*?)\s*\)\s*$")
 _NUMBERED = re.compile(r"^\d+[.)]\s*")
 
 
@@ -109,12 +109,12 @@ def read_feedback_file(path: Path, assignment: Assignment) -> tuple[FeedbackFile
     file, or every problem found in it."""
     problems: list[str] = []
     text = path.read_text(encoding="utf-8")
-    header, body = _split_header(text)
+    header, body = split_header(text)
     if header is None:
         return None, [f"{path.name}: has no header between '---' lines at the top"]
     if header.get("assignment", "").strip() != assignment.name:
         problems.append(f"{path.name}: is for '{header.get('assignment', '')}', not '{assignment.name}'")
-    score = _number(header.get("score", ""), "score", problems, path.name)
+    score = read_number(header.get("score", ""), "score", problems, path.name)
     if score is not None and (out_of_range := score_problem(score, assignment)):
         problems.append(f"{path.name}: {out_of_range}")
     who = [k for k in ("canvas_user_id", "canvas_group_id") if header.get(k, "").strip()]
@@ -122,7 +122,7 @@ def read_feedback_file(path: Path, assignment: Assignment) -> tuple[FeedbackFile
         problems.append(f"{path.name}: needs one of canvas_user_id or canvas_group_id in its header")
         canvas_id = None
     else:
-        canvas_id = _canvas_id(header[who[0]], who[0], problems, path.name)
+        canvas_id = read_canvas_id(header[who[0]], who[0], problems, path.name)
     criteria, comment = _sections(body, assignment, problems, path.name)
     if score is not None and assignment.has_rubric and len(criteria) == len(assignment.rubric):
         total = sum(c.points for c in criteria)
@@ -134,7 +134,7 @@ def read_feedback_file(path: Path, assignment: Assignment) -> tuple[FeedbackFile
     return FeedbackFile(path, name, canvas_id, who[0] == "canvas_group_id", score, criteria, comment), []
 
 
-def _split_header(text: str) -> tuple[dict[str, str] | None, str]:
+def split_header(text: str) -> tuple[dict[str, str] | None, str]:
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return None, text
@@ -156,8 +156,8 @@ def _sections(
     (a title, the team) is for Brad and is not uploaded."""
     graded: dict[str, CriterionGrade] = {}
     overall: list[str] | None = None
-    for heading, content in _split_sections(body):
-        points = _POINTS_HEADING.match(heading)
+    for heading, content in split_sections(body):
+        points = POINTS_HEADING.match(heading)
         if heading.lower() == OVERALL.lower():
             overall = [content] if content else []
         elif overall is not None:
@@ -179,7 +179,7 @@ def _sections(
     return ordered, "\n\n".join(overall or [])
 
 
-def _split_sections(body: str) -> list[tuple[str, str]]:
+def split_sections(body: str) -> list[tuple[str, str]]:
     sections: list[tuple[str, list[str]]] = []
     for line in body.splitlines():
         if line.startswith("## "):
@@ -201,8 +201,8 @@ def _criterion_grade(
         known = "; ".join(c.description for c in assignment.rubric)
         problems.append(f"{file}: '{name}' is not a criterion of the rubric ({known})")
         return None
-    earned = _number(heading["earned"], f"points for '{name}'", problems, file)
-    possible = _number(heading["possible"], f"possible points for '{name}'", problems, file)
+    earned = read_number(heading["earned"], f"points for '{name}'", problems, file)
+    possible = read_number(heading["possible"], f"possible points for '{name}'", problems, file)
     if possible is not None and abs(possible - criterion.points) > 1e-6:
         problems.append(f"{file}: '{name}' is out of {possible:g}, but the rubric gives it {criterion.points:g}")
     if earned is None:
@@ -223,7 +223,7 @@ def _find_criterion(name: str, rubric: list[Criterion]) -> Criterion | None:
     return None
 
 
-def _number(text: str, what: str, problems: list[str], file: str) -> float | None:
+def read_number(text: str, what: str, problems: list[str], file: str) -> float | None:
     text = text.strip()
     if not text:
         problems.append(f"{file}: has no {what}")
@@ -235,7 +235,7 @@ def _number(text: str, what: str, problems: list[str], file: str) -> float | Non
         return None
 
 
-def _canvas_id(text: str, what: str, problems: list[str], file: str) -> int | None:
+def read_canvas_id(text: str, what: str, problems: list[str], file: str) -> int | None:
     try:
         return int(text.strip())
     except ValueError:

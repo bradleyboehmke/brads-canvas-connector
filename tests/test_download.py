@@ -392,7 +392,7 @@ def answered_quiz(quiz: FakeCanvas) -> FakeCanvas:
         {"question_id": 60, "correct": True, "points": 1.0, "text": "602", "answer_id": 602},
         quiz_answer(61, 8001),
         quiz_answer(62, 8002),
-        {"question_id": 63, "correct": "undefined", "points": 1.5,
+        {"question_id": 63, "correct": "defined", "points": 1.5,
          "text": "<p>A model generalizes when it does well on <em>new</em> customers.</p><p>Ours: 0.62 &amp; stable.</p>"},
         {"question_id": 64, "correct": False, "points": 1.0, "text": "", "answer_641": "91", "answer_642": "91"},
         {"question_id": 65, "correct": "partial", "points": 0.5, "text": "", "answer_651": "1", "answer_652": "0", "answer_653": "1"},
@@ -416,7 +416,7 @@ def test_a_quizs_answers_are_saved_as_readable_text_one_section_per_question(
         "> Which metric suits rare churn?\n\n"
         "F1\n"
     ) in answers
-    assert "## Question 3: Predictions\n\nFile upload, 0 of 5 points.\n\n> Upload predictions.\n\nquestion-3-predictions.csv\n" in answers
+    assert "## Question 3: Predictions\n\nFile upload, not scored yet, out of 5 points.\n\n> Upload predictions.\n\nquestion-3-predictions.csv\n" in answers
     assert (
         "## Question 4: Generalization\n\n"
         "Essay, 1.5 of 2 points.\n\n"
@@ -428,8 +428,8 @@ def test_a_quizs_answers_are_saved_as_readable_text_one_section_per_question(
     assert "- Scaling before the split\n- Tuning on the test set\n" in answers
     assert "Using a pipeline" not in answers
     assert "## Question 7: Recall\n\nNumerical, 1 of 1 point.\n\n> Test recall?\n\n0.62\n" in answers
-    assert "## Question 8: Headings\n\nEssay, 0 of 1 point.\n\n> Optional.\n\n\\## Question 9\n" in answers
-    assert answers.endswith("## Question 9: Skipped\n\nEssay, 0 of 1 point.\n\n> Also optional.\n\n(no answer)\n")
+    assert "## Question 8: Headings\n\nEssay, not scored yet, out of 1 point.\n\n> Optional.\n\n\\## Question 9\n" in answers
+    assert answers.endswith("## Question 9: Skipped\n\nEssay, not scored yet, out of 1 point.\n\n> Also optional.\n\n(no answer)\n")
     assert answers.count("\n## Question ") == 9
     assert "- quiz-answers.md" in (avery / "submission.md").read_text()
 
@@ -437,3 +437,25 @@ def test_a_quizs_answers_are_saved_as_readable_text_one_section_per_question(
 def test_an_assignment_that_is_not_a_quiz_gets_no_quiz_answers_file(fake: FakeCanvas, data_dir: Path) -> None:
     download(fake, data_dir, "bana4080-002", "Lab 1")
     assert not (lab1(data_dir) / "submissions" / "quinn-avery" / "quiz-answers.md").exists()
+
+
+def test_quiz_answers_show_each_questions_comment_and_whether_it_has_been_scored(
+    answered_quiz: FakeCanvas, data_dir: Path
+) -> None:
+    avery = answered_quiz.routes["/courses/102/assignments/5005/submissions"][0]
+    data = avery["submission_history"][-1]["submission_data"]
+    data[3] |= {"points": 0.0, "more_comments": "Name the metric.\n\n# Use numbers."}
+    result = download(answered_quiz, data_dir, "bana4080-002", "Final Project Quiz")
+    assert result.exit_code == 0, result.output
+    answers = (data_dir / "26FS" / "bana4080-002-full" / "final-project-quiz" / "submissions" / "quinn-avery"
+               / "quiz-answers.md").read_text()
+    assert (
+        "## Question 4: Generalization\n\n"
+        "Essay, 0 of 2 points.\n\n"
+        "> Explain generalization.\n\n"
+        "A model generalizes when it does well on new customers.\n\n"
+        "Ours: 0.62 & stable.\n\n"
+        "Comment:\n\n"
+        "> Name the metric.\n>\n> # Use numbers.\n"
+    ) in answers, "a scored 0 is a score, and the comment sits under the answer"
+    assert "## Question 8: Headings\n\nEssay, not scored yet, out of 1 point.\n" in answers

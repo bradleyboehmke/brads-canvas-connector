@@ -25,6 +25,13 @@ SUMMARY_FILE = "submissions.md"
 COMMENT_PREFIX = "comment-"
 TEST_STUDENT = "Student, Test"
 
+UNRUN_COUNT = 3
+UNRUN_SHARE = 0.10
+MIN_HEADINGS = 3
+LABEL_SHARE = 0.5
+
+_HEADING = re.compile(r"^#{1,6} \S")
+_LABEL = re.compile(r"\bQuestion\s*(\d+)|\bQ\s*(\d+)\b", re.IGNORECASE)
 _MISSING_LINE = re.compile(r"^- (?P<name>.+?)(?: \(Canvas user id \d+\))?$")
 
 
@@ -32,6 +39,14 @@ _MISSING_LINE = re.compile(r"^- (?P<name>.+?)(?: \(Canvas user id \d+\))?$")
 class NotebookFacts:
     file: str
     ipynb_name: bool
+    readable: bool = True
+    code_cells: int = 0
+    unrun: int = 0
+    order_breaks: int = 0
+    errors: tuple[str, ...] = ()
+    markdown_cells: int = 0
+    headings: tuple[str, ...] = ()
+    labels: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -67,29 +82,74 @@ def _student_name(folder: Path) -> str:
     return folder.name
 
 
-def _facts(path: Path) -> NotebookFacts:
-    return NotebookFacts(file=path.name, ipynb_name=path.name.lower().endswith(".ipynb"))
+def _text(cell: dict[str, Any]) -> str:
+    source = cell.get("source", "")
+    return "".join(source) if isinstance(source, list) else str(source)
 
 
-def _flags(facts: NotebookFacts) -> list[str]:
-    return [] if facts.ipynb_name else ["not an .ipynb name"]
+def _facts(path: Path, data: dict[str, Any] | None) -> NotebookFacts:
+    ipynb = path.name.lower().endswith(".ipynb")
+    if data is None:
+        return NotebookFacts(file=path.name, ipynb_name=ipynb, readable=False)
+    cells = [c for c in data["cells"] if isinstance(c, dict)]
+    code = [c for c in cells if c.get("cell_type") == "code"]
+    markdown = [c for c in cells if c.get("cell_type") == "markdown"]
+    unrun = sum(1 for c in code if _text(c).strip() and c.get("execution_count") is None and not c.get("outputs"))
+    breaks, last = 0, None
+    for c in code:
+        count = c.get("execution_count")
+        if isinstance(count, int):
+            if last is not None and count <= last:
+                breaks += 1
+            last = count
+    errors = tuple(str(o.get("ename", "Error")) for c in code for o in c.get("outputs") or []
+                   if isinstance(o, dict) and o.get("output_type") == "error")
+    headings = tuple(line.strip() for c in markdown for line in _text(c).splitlines() if _HEADING.match(line.strip()))
+    label_text = [_text(c) for c in markdown] + [
+        line for c in code for line in _text(c).splitlines() if line.lstrip().startswith("#")]
+    labels = frozenset(int(a or b) for text in label_text for a, b in _LABEL.findall(text))
+    return NotebookFacts(file=path.name, ipynb_name=ipynb, code_cells=len(code), unrun=unrun, order_breaks=breaks,
+                         errors=errors, markdown_cells=len(markdown), headings=headings, labels=labels)
+
+
+def flags(facts: NotebookFacts, questions: range | None = None) -> list[str]:
+    out = [] if facts.ipynb_name else ["not an .ipynb name"]
+    if not facts.readable:
+        return [*out, "unreadable"]
+    if facts.errors:
+        out.append(f"{len(facts.errors)} error outputs ({', '.join(dict.fromkeys(facts.errors))})")
+    if facts.unrun >= UNRUN_COUNT or (facts.code_cells and facts.unrun / facts.code_cells > UNRUN_SHARE):
+        out.append(f"{facts.unrun} code cells never run")
+    if facts.order_breaks > 1:
+        out.append(f"run out of order in {facts.order_breaks} places")
+    if len(facts.headings) < MIN_HEADINGS:
+        out.append(f"{len(facts.headings)} headings")
+    if questions:
+        found = len(facts.labels & set(questions))
+        if found / len(questions) < LABEL_SHARE:
+            out.append(f"labels for {found} of {len(questions)} questions")
+    return out
 
 
 def read_student(folder: Path, questions: range | None = None) -> StudentNotebooks:
     files = sorted(p for p in folder.iterdir() if p.is_file() and p.name not in (SUBMISSION_FILE, QUIZ_ANSWERS_FILE))
     own = [p for p in files if not p.name.startswith(COMMENT_PREFIX)]
-    found = [_facts(p) for p in own if is_notebook(p)]
+    found = []
+    for p in own:
+        data = _load(p)
+        if data is not None or p.name.lower().endswith(".ipynb"):
+            found.append(_facts(p, data))
     names = {f.file for f in found}
-    flags = [flag for f in found for flag in _flags(f)]
+    found_flags = [flag for f in found for flag in flags(f, questions)]
     if not found:
-        flags.insert(0, "no notebook")
+        found_flags.insert(0, "no notebook")
     return StudentNotebooks(
         student=_student_name(folder),
         folder=folder.name,
         notebooks=tuple(found),
         other_files=tuple(p.name for p in own if p.name not in names),
         comment_notebooks=tuple(p.name for p in files if p.name.startswith(COMMENT_PREFIX) and is_notebook(p)),
-        flags=tuple(flags),
+        flags=tuple(found_flags),
     )
 
 
@@ -111,7 +171,8 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|")
 
 
-def report(students: list[StudentNotebooks], missing: list[str], assignment: str, course: str) -> str:
+def report(students: list[StudentNotebooks], missing: list[str], assignment: str, course: str,
+           questions: range | None = None) -> str:
     with_notebook = [s for s in students if s.notebooks]
     no_upload = [s for s in students if not s.notebooks and not s.other_files]
     not_notebook = [s for s in students if not s.notebooks and s.other_files]
@@ -136,13 +197,24 @@ def report(students: list[StudentNotebooks], missing: list[str], assignment: str
         "",
         "## Notebooks",
         "",
-        "| Student | File | Flags |",
-        "| --- | --- | --- |",
+        "| Student | File | Code cells | Never run | Order breaks | Errors | Headings | Labels | Flags |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
+    flagged: list[tuple[StudentNotebooks, NotebookFacts]] = []
     for s in with_notebook:
         for nb in s.notebooks:
-            flags = _flags(nb)
-            out.append(f"| {_cell(s.student)} | {_cell(nb.file)} | {_cell('; '.join(flags) or 'none')} |")
+            found = flags(nb, questions)
+            if found:
+                flagged.append((s, nb))
+            out.append(
+                f"| {_cell(s.student)} | {_cell(nb.file)} | {nb.code_cells} | {nb.unrun} | {nb.order_breaks} | "
+                f"{len(nb.errors)} | {len(nb.headings)} | {len(nb.labels)} | {_cell('; '.join(found) or 'none')} |"
+            )
+    if flagged:
+        out += ["", "## Outlines of flagged notebooks"]
+        for s, nb in flagged:
+            out += ["", f"### {s.student}: {nb.file}", ""]
+            out += [f"    {h}" for h in nb.headings] or ["No headings."]
     return "\n".join(out) + "\n"
 
 

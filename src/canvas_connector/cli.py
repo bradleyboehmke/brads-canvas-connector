@@ -452,8 +452,9 @@ def matches(context: CommandContext, course: str, assignment: str, term: str | N
 @click.argument("course")
 @click.argument("assignment")
 @term_option
+@click.option("--questions", metavar="RANGE", help="The question numbers a notebook should label, e.g. 1-36.")
 @pass_context
-def notebooks(context: CommandContext, course: str, assignment: str, term: str | None) -> None:
+def notebooks(context: CommandContext, course: str, assignment: str, term: str | None, questions: str | None) -> None:
     """Check every downloaded notebook of an assignment, without running any.
 
     Lists who uploaded no notebook and, for each notebook, the facts a tidy
@@ -470,10 +471,11 @@ def notebooks(context: CommandContext, course: str, assignment: str, term: str |
             f"No downloaded submissions in {folder}. Run `canvas download {found_course.short_name} "
             f"{found_assignment.id}` first."
         )
-    students = [nb.read_student(d) for d in sorted(submissions.iterdir()) if d.is_dir()]
+    expected = question_range(questions)
+    students = [nb.read_student(d, expected) for d in sorted(submissions.iterdir()) if d.is_dir()]
     missing = nb.missing_students(folder / nb.SUMMARY_FILE)
     (folder / nb.REPORT_FILE).write_text(
-        nb.report(students, missing, found_assignment.name, found_course.short_name), encoding="utf-8"
+        nb.report(students, missing, found_assignment.name, found_course.short_name, expected), encoding="utf-8"
     )
     with_notebook = sum(1 for s in students if s.notebooks)
     click.echo(
@@ -947,6 +949,19 @@ def read_text(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except OSError as exc:
         raise click.FileError(str(path), exc.strerror) from exc
+
+
+def question_range(text: str | None) -> range | None:
+    if text is None:
+        return None
+    first, _, last = text.partition("-")
+    try:
+        start, end = int(first), int(last or first)
+    except ValueError:
+        raise click.BadParameter(f"{text!r} is not a range like 1-36.", param_hint="--questions") from None
+    if start < 1 or end < start:
+        raise click.BadParameter(f"{text!r} is not a range like 1-36.", param_hint="--questions")
+    return range(start, end + 1)
 
 
 def plural(count: int, noun: str) -> str:

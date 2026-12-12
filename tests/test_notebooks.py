@@ -148,3 +148,88 @@ def test_notebooks_needs_a_download_first(fake: FakeCanvas, data_dir: Path) -> N
     result = run(fake, data_dir, "notebooks", "bana4080-002", "Final Project Quiz")
     assert result.exit_code != 0
     assert "Run `canvas download bana4080-002 5005` first." in result.output
+
+
+# --- Each notebook's facts and flags -------------------------------------------
+
+
+def error(name: str) -> dict[str, Any]:
+    return {"output_type": "error", "ename": name, "evalue": "", "traceback": []}
+
+
+def stream(text: str) -> dict[str, Any]:
+    return {"output_type": "stream", "name": "stdout", "text": [text]}
+
+
+def row(report: str, student: str) -> str:
+    return next(line for line in section(report, "Notebooks").splitlines() if student in line)
+
+
+def test_each_notebooks_facts_and_flags_are_in_its_row(fake: FakeCanvas, data_dir: Path, folder: Path) -> None:
+    put(folder, "quinn-avery", "nb.ipynb", notebook(
+        md("# Part 1\n## Question 1: Churn"),
+        code("x = 1", 1, stream("1")),
+        code("y = 2", 2),
+        code("z = 3", None),
+        code("w = 4", None),
+        code("v = 5", None),
+        code("", None),
+        code("print(q)", 5, error("NameError")),
+        code("a", 3),
+        code("b", 4),
+        code("c", 2),
+        md("# Part 2"),
+    ))
+    _, report = notebooks(fake, data_dir, folder)
+    line = row(report, "Quinn, Avery")
+    assert "1 error outputs (NameError)" in line
+    assert "3 code cells never run" in line, "a blank cell doesn't count"
+    assert "run out of order in 2 places" in line
+    assert "headings" not in line.split("|")[-2], "3 headings is enough"
+
+
+def test_a_tidy_notebook_has_no_flags(fake: FakeCanvas, data_dir: Path, folder: Path) -> None:
+    put(folder, "quinn-avery", "nb.ipynb", TIDY)
+    _, report = notebooks(fake, data_dir, folder)
+    assert row(report, "Quinn, Avery").rstrip().endswith("| none |")
+
+
+def test_too_few_headings_are_flagged(fake: FakeCanvas, data_dir: Path, folder: Path) -> None:
+    put(folder, "quinn-avery", "nb.ipynb", notebook(md("# Analysis"), code("x", 1)))
+    _, report = notebooks(fake, data_dir, folder)
+    assert "1 headings" in row(report, "Quinn, Avery")
+
+
+def test_questions_range_flags_missing_labels(fake: FakeCanvas, data_dir: Path, folder: Path) -> None:
+    labelled = notebook(md("# Part 1\n# Part 2\n## Q1 churn"), code("# Question 2: tenure\nx = 1", 1), md("# Part 3"))
+    put(folder, "quinn-avery", "nb.ipynb", labelled)
+    _, report = notebooks(fake, data_dir, folder, "--questions", "1-10")
+    assert "labels for 2 of 10 questions" in row(report, "Quinn, Avery")
+    _, report = notebooks(fake, data_dir, folder)
+    assert "labels for" not in row(report, "Quinn, Avery")
+
+
+def test_source_as_a_string_and_missing_counts_are_read(fake: FakeCanvas, data_dir: Path, folder: Path) -> None:
+    cells = [{"cell_type": "markdown", "metadata": {}, "source": "# Part 1\n# Part 2\n# Part 3"},
+             {"cell_type": "code", "metadata": {}, "source": "x = 1", "outputs": [stream("1")]}]
+    put(folder, "quinn-avery", "nb.ipynb", json.dumps({"nbformat": 4, "cells": cells}))
+    _, report = notebooks(fake, data_dir, folder)
+    assert row(report, "Quinn, Avery").rstrip().endswith("| none |"), "a cell with outputs was run"
+
+
+def test_an_unreadable_notebook_is_reported_and_the_rest_still_checked(
+    fake: FakeCanvas, data_dir: Path, folder: Path
+) -> None:
+    put(folder, "quinn-avery", "broken.ipynb", '{"cells": [')
+    put(folder, "ellis-jordan", "nb.ipynb", TIDY)
+    result, report = notebooks(fake, data_dir, folder)
+    assert "unreadable" in row(report, "Quinn, Avery")
+    assert row(report, "Ellis, Jordan").rstrip().endswith("| none |")
+    assert "2 with a notebook" in result.stdout
+
+
+def test_a_flagged_notebook_gets_its_heading_outline(fake: FakeCanvas, data_dir: Path, folder: Path) -> None:
+    put(folder, "quinn-avery", "nb.ipynb", notebook(md("# Only heading"), code("x", None)))
+    _, report = notebooks(fake, data_dir, folder)
+    outline = report.split("### Quinn, Avery")[1]
+    assert "# Only heading" in outline

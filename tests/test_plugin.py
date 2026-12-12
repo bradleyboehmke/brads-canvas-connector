@@ -40,6 +40,16 @@ def test_the_grading_skill_says_using_claude_on_real_student_work_depends_on_uc_
     assert "UC policy" in text
 
 
+def test_the_check_notebooks_skill_runs_only_when_typed_and_says_uc_policy() -> None:
+    path = ROOT / "skills" / "check-notebooks" / "SKILL.md"
+    meta = frontmatter(path)
+    assert meta["name"] == "check-notebooks"
+    assert meta["disable-model-invocation"] == "true"
+    text = path.read_text()
+    for step in ("UC policy", "canvas notebooks", "notebook-review.md", "never run"):
+        assert step in text
+
+
 def commands_in(path: Path) -> list[str]:
     return re.findall(r"`(canvas [^`]+)`", path.read_text())
 

@@ -42,16 +42,40 @@ def plain(markup: str) -> str:
 def _section(number: int, question: dict[str, Any], answer: dict[str, Any], uploads: list[str]) -> str:
     kind = str(question.get("question_type") or "").removesuffix("_question").replace("_", " ").capitalize()
     possible = float(question.get("points_possible") or 0)
-    points = float(answer.get("points") or 0)
-    asked = "\n".join(f"> {line}" if line else ">" for line in plain(str(question.get("question_text") or "")).splitlines())
-    return "\n\n".join(
-        [
-            f"## Question {number}: {plain(str(question.get('question_name') or ''))}",
-            f"{kind}, {points:g} of {possible:g} point{'' if possible == 1 else 's'}.",
-            asked or "> (no question text)",
-            _escape_headings(_answer(question, answer, uploads)) or "(no answer)",
-        ]
-    )
+    points = f"point{'' if possible == 1 else 's'}"
+    if is_hand_graded(question) and not is_scored(answer):
+        scored = f"{kind}, not scored yet, out of {possible:g} {points}."
+    else:
+        scored = f"{kind}, {float(answer.get('points') or 0):g} of {possible:g} {points}."
+    parts = [
+        f"## Question {number}: {plain(str(question.get('question_name') or ''))}",
+        scored,
+        _quoted(plain(str(question.get("question_text") or ""))) or "> (no question text)",
+        _escape_headings(_answer(question, answer, uploads)) or "(no answer)",
+    ]
+    if comment := str(answer.get("more_comments") or "").strip():
+        parts += [COMMENT, _quoted(comment)]
+    return "\n\n".join(parts)
+
+
+COMMENT = "Comment:"  # the line before a question's comment, which is quoted under it
+HAND_GRADED = ("essay_question", "file_upload_question")
+
+
+def is_hand_graded(question: dict[str, Any]) -> bool:
+    """A question Canvas can't score by itself, so a person scores it."""
+    return question.get("question_type") in HAND_GRADED
+
+
+def is_scored(answer: dict[str, Any]) -> bool:
+    """Whether someone has scored the answer: Canvas marks a Hand-graded answer
+    nobody has scored yet as 'undefined', even though its points read 0, and
+    sends nothing for a question the student skipped."""
+    return answer.get("correct") not in (None, "undefined")
+
+
+def _quoted(text: str) -> str:
+    return "\n".join(f"> {line}" if line else ">" for line in text.splitlines())
 
 
 def _escape_headings(text: str) -> str:

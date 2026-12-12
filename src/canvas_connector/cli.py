@@ -29,8 +29,15 @@ from canvas_connector.grading import (
     send_grade,
     write_blank_feedback,
 )
+from canvas_connector.matches import DEFAULT_THRESHOLD, REPORT_FILE, Answer, find_matches, read_answers, report
+from canvas_connector.quiz_grading import (
+    PlannedQuizGrade,
+    plan_quiz_upload,
+    send_quiz_grade,
+    write_blank_quiz_feedback,
+)
 from canvas_connector.roster import find_student, list_groups, list_students
-from canvas_connector.submissions import download_submissions, student_data_folder
+from canvas_connector.submissions import assignment_folder, download_submissions, student_data_folder
 
 # Errors the user can act on: shown as one clear line, never a traceback.
 USER_ERRORS: tuple[type[Exception], ...] = (ConfigError, CanvasError, LookupError, ValueError)
@@ -336,13 +343,19 @@ def download(context: CommandContext, course: str, assignment: str, term: str | 
 def feedback(context: CommandContext, course: str, assignment: str, term: str | None) -> None:
     """Write a blank Feedback file for each submission, following the rubric.
 
+    On a quiz, each file has a section per Hand-graded question instead, with
+    any score Canvas already holds for it.
+
     Files go under $CANVAS_DATA_DIR/<term>/<course>/<assignment>/feedback/,
     one per student or group. An existing Feedback file is never replaced.
     """
     root = student_data_folder(os.environ)
     found_course = context.catalog.resolve_one(course, term)
     found_assignment = find_assignment(context.client, found_course, assignment)
-    result = write_blank_feedback(context.client, found_course, found_assignment, root)
+    if found_assignment.quiz_id is not None:
+        result = write_blank_quiz_feedback(context.client, found_course, found_assignment, root)
+    else:
+        result = write_blank_feedback(context.client, found_course, found_assignment, root)
     click.echo(f"Wrote {plural(len(result.written), 'Feedback file')} for {found_assignment.name} to {result.folder}")
     if result.kept:
         click.echo(f"Kept {plural(len(result.kept), 'existing Feedback file')} as they were.")
@@ -365,14 +378,73 @@ def upload(
     """Upload an assignment's Feedback files as Draft grades.
 
     Every Feedback file is checked against the rubric first; any problem stops
-    the whole upload. Students see nothing until you Release the grades with
+    the whole upload. On a quiz, each Hand-graded question's score and comment
+    go to the student's quiz submission; a question whose section says
+    'Use: existing' keeps the score Canvas already holds. Students see nothing until you Release the grades with
     `canvas release-grades`.
     """
     root = student_data_folder(os.environ)
     found_course = context.catalog.resolve_one(course, term)
     found_assignment = find_assignment(context.client, found_course, assignment)
+    if found_assignment.quiz_id is not None:
+        planned_quiz = plan_quiz_upload(context.client, found_course, found_assignment, root)
+        confirm_and_send_quiz(context, found_course, found_assignment, planned_quiz, dry_run, yes)
+        return
     planned = plan_feedback_upload(context.client, found_course, found_assignment, root)
     confirm_and_send(context, found_course, found_assignment, planned, dry_run, yes)
+
+
+@cli.command()
+@click.argument("course")
+@click.argument("assignment")
+@term_option
+@click.option(
+    "--threshold",
+    type=click.FloatRange(0, 1),
+    default=DEFAULT_THRESHOLD,
+    show_default=True,
+    help="List pairs whose overlap is at least this: the share of the shorter answer's word runs the other has.",
+)
+@pass_context
+def matches(context: CommandContext, course: str, assignment: str, term: str | None, threshold: float) -> None:
+    """List pairs of quiz answers whose wording overlaps, across an Offering.
+
+    Compares every student's answer to each essay question with every other
+    student's, from the quiz answers `canvas download` saved for each Course.
+    The pairs go to matches.md in each Course's assignment folder; only counts
+    are printed.
+    """
+    root = student_data_folder(os.environ)
+    found_courses = context.catalog.resolve(course, term)
+    answers: list[Answer] = []
+    folders: list[Path] = []
+    name = assignment
+    for found_course in found_courses:
+        found_assignment = find_assignment(context.client, found_course, assignment)
+        if found_assignment.quiz_id is None:
+            raise click.ClickException(f"{found_assignment.name} is not a quiz; matches compares quiz answers.")
+        name = found_assignment.name
+        folder = assignment_folder(root, found_course, found_assignment)
+        if not (folder / "submissions").is_dir():
+            raise click.ClickException(
+                f"No downloaded submissions in {folder}. Run `canvas download {found_course.short_name} "
+                f"{found_assignment.id}` first."
+            )
+        folders.append(folder)
+        answers += read_answers(folder / "submissions", found_assignment.name, found_course.short_name)
+    groups = find_matches(answers, threshold)
+    text = report(groups, name, threshold, len(answers))
+    for folder in folders:
+        (folder / REPORT_FILE).write_text(text, encoding="utf-8")
+    questions = len({a.number for a in answers})
+    pairs = sum(len(g.pairs) for g in groups)
+    click.echo(
+        f"Compared {plural(len(answers), 'answer')} to {plural(questions, 'Hand-graded question')} across "
+        f"{plural(len(found_courses), 'Course')}: {plural(pairs, 'pair')} over the threshold, "
+        f"in {plural(len(groups), 'group')}."
+    )
+    for folder in folders:
+        click.echo(f"Wrote {folder / REPORT_FILE}")
 
 
 @cli.command("release-grades")
@@ -675,6 +747,78 @@ def confirm_and_send(
         send_grade(context.client, course, assignment, p)
     click.echo(
         f"Uploaded {plural(len(drafts), 'Draft grade')} "
+        f"and {plural(len(approved), 'change')} to Released grades."
+    )
+    if drafts:
+        click.echo(f"Check them in SpeedGrader, then run `canvas release-grades {course.short_name} {assignment.id}`.")
+
+
+def confirm_and_send_quiz(
+    context: CommandContext,
+    course: Course,
+    assignment: Assignment,
+    planned: list[PlannedQuizGrade],
+    dry_run: bool,
+    yes: bool,
+) -> None:
+    """Show each student's question scores, then send them as Drafts once
+    confirmed, as confirm_and_send does for an assignment."""
+    click.echo(f"Question grades for {assignment.name} in {course.qualified_name}:")
+    for p in planned:
+        status = "unchanged" if not p.changed else "Released" if p.released else "Draft"
+        click.echo(f"  {p.name} ({status}):")
+        for c in p.changes:
+            q = c.grade.question
+            click.echo(f"    Question {q.number}: {format_score(c.grade.score)} / {q.points:g} ({c.was})")
+            if dry_run and c.grade.comment.strip():
+                click.echo(indent(c.grade.comment.strip(), 6))
+        for k in p.kept:
+            click.echo(f"    Question {k.question.number}: keeps the existing score")
+    drafts = [p for p in planned if p.changed and not p.released]
+    regrades = [p for p in planned if p.is_regrade]
+    if not drafts and not regrades:
+        click.echo("Nothing to upload: every question already matches Canvas or keeps its existing score.")
+        return
+    if not assignment.post_manually:
+        click.echo(
+            f"{assignment.name} posts grades automatically: the upload first switches it to manual posting, "
+            "so these stay Drafts. Grades students can already see stay visible."
+        )
+    if dry_run:
+        if drafts:
+            click.echo(f"Would upload Draft grades for {plural(len(drafts), 'student')} to {course.qualified_name}.")
+        click.echo("Dry run: nothing uploaded.")
+        return
+    if drafts and not yes and not click.confirm(
+        f"Upload Draft grades for {plural(len(drafts), 'student')} to {course.qualified_name}? "
+        "Students see nothing until you Release them."
+    ):
+        click.echo("Nothing uploaded.")
+        return
+    if yes:
+        term_flag = f" --term {course.term}" if course.term else ""
+        for p in regrades:
+            click.echo(
+                f"Skipped {p.name}'s Released grade: run `canvas upload {course.short_name} {assignment.id}"
+                f"{term_flag}` without --yes to confirm it."
+            )
+        regrades = []
+    approved = [
+        p
+        for p in regrades
+        if click.confirm(
+            f"{p.name}'s grade in {course.qualified_name} is already Released. Change "
+            f"{plural(len(p.changes), 'question')} the student can see?"
+        )
+    ]
+    if not drafts and not approved:
+        click.echo("Nothing uploaded.")
+        return
+    keep_grades_as_drafts(context.client, assignment)
+    for p in [*drafts, *approved]:
+        send_quiz_grade(context.client, course, assignment, p)
+    click.echo(
+        f"Uploaded Draft grades for {plural(len(drafts), 'student')} "
         f"and {plural(len(approved), 'change')} to Released grades."
     )
     if drafts:

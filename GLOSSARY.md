@@ -49,8 +49,20 @@ _Avoid_: Publish, post, go live
 ## Grading
 
 **Draft grade**:
-A score and feedback for one submission, drafted against the assignment's rubric, that Brad has not yet approved.
+A score and feedback for one submission, drafted against the assignment's rubric or Grading guide, that Brad has not yet approved.
 _Avoid_: AI grade, suggested grade, proposed score
+
+**Grading guide**:
+The instructor-only guide for grading a quiz's hand-graded questions: for each question, a rubric, the reference results and scored example answers. Never committed or shown to students.
+_Avoid_: Eval set, answer key (the auto-graded quiz's key), rubric (the Canvas rubric)
+
+**Hand-graded question**:
+A quiz question Canvas can't score by itself, such as an essay or a file upload, so a person gives it a score and a comment.
+_Avoid_: Manual question, open-ended question
+
+**Matching answers**:
+Two or more students' answers to the same question whose wording overlaps far beyond what shared results explain. Flagged for Brad to look at; what it means is his decision.
+_Avoid_: Plagiarism, cheating, copy
 
 **Feedback file**:
 The record of one submission's grade: total score, points and comments per rubric criterion, and overall feedback. For a group assignment there is one per group.

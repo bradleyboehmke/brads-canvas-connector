@@ -116,14 +116,16 @@ class CanvasClient:
             raise CanvasError(f"Sending {name} to Canvas failed with {response.status_code}: {_error_message(response)}")
         return dict(response.json())
 
-    def get_all(self, path: str, params: Mapping[str, Any] | None = None) -> list[Any]:
-        """GET a list, following Canvas pagination to the last page."""
+    def get_all(self, path: str, params: Mapping[str, Any] | None = None, key: str | None = None) -> list[Any]:
+        """GET a list, following Canvas pagination to the last page. ``key``
+        names the list in each page when Canvas wraps it in an object, as it
+        does for quiz submissions."""
         items: list[Any] = []
         response = self._request("GET", path, params={"per_page": 100, **(params or {})})
-        items.extend(response.json())
+        items.extend(response.json()[key] if key else response.json())
         while next_link := response.links.get("next"):
             response = self._request("GET", next_link["url"])
-            items.extend(response.json())
+            items.extend(response.json()[key] if key else response.json())
         return items
 
     def _request(

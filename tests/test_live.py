@@ -6,7 +6,11 @@ Opt in by naming the Sandbox:
 
 They stop before sending anything if that Course is not a Sandbox or has any
 student, and delete what they create. Grading needs submissions, which a
-Sandbox without students cannot have, so it is not covered here."""
+Sandbox without students cannot have, except from its Student View student:
+to check that a quiz's question scores stay Drafts, take a quiz with an essay
+question in Student View, then also name it:
+
+    CANVAS_LIVE_QUIZ="Live grading quiz" CANVAS_LIVE_SANDBOX=... uv run pytest tests/test_live.py"""
 
 import os
 import re
@@ -25,6 +29,7 @@ from live_sandbox import NotASafeSandbox, safe_sandbox
 from test_push_quiz import KEY, QUIZ
 
 SANDBOX = os.environ.get("CANVAS_LIVE_SANDBOX", "")
+LIVE_QUIZ = os.environ.get("CANVAS_LIVE_QUIZ", "")
 
 pytestmark = pytest.mark.skipif(not SANDBOX, reason="live tests run only with CANVAS_LIVE_SANDBOX set")
 
@@ -153,3 +158,34 @@ def test_an_announcement_is_scheduled_only_after_confirming(
     announcements.extend(re.findall(r"https?://\S+", scheduled.stdout))
     assert "Scheduled for" in scheduled.stdout
     assert announcements
+
+
+@pytest.mark.skipif(not LIVE_QUIZ, reason="needs CANVAS_LIVE_QUIZ: a Sandbox quiz taken in Student View")
+def test_question_scores_uploaded_to_a_quiz_stay_hidden_until_released(
+    client: CanvasClient, sandbox: Course, data_dir: Path
+) -> None:
+    from canvas_connector.assignments import find_assignment
+    from canvas_connector.courses import slug
+
+    quiz = find_assignment(client, sandbox, LIVE_QUIZ)
+    assert quiz.quiz_id is not None, f"{LIVE_QUIZ} is not a quiz"
+    before = client.get_all(f"/courses/{sandbox.id}/assignments/{quiz.id}/submissions")
+    taken = [s for s in before if s.get("submitted_at")]
+    if not taken or any(s.get("posted_at") for s in taken):
+        pytest.skip(f"take {LIVE_QUIZ} in Student View, with its grades hidden, before running this")
+    assert run(data_dir, "feedback", SANDBOX, str(quiz.id)).exit_code == 0
+    files = list(data_dir.glob(f"**/{slug(quiz.name)}/feedback/*.md"))
+    assert files, "feedback wrote no files"
+    for f in files:
+        text = re.sub(r"\(/(\d+(?:\.\d+)?)\)", r"(1/\1)", f.read_text()).replace("Use: existing", "Use: draft")
+        f.write_text(text.replace("### Comment to student\n", f"### Comment to student\n\nLive test {STAMP}.\n"))
+    uploaded = run(data_dir, "upload", SANDBOX, str(quiz.id), "--yes")
+    assert uploaded.exit_code == 0, uploaded.output
+    assert "Uploaded Draft grades" in uploaded.stdout
+    after = client.get_all(
+        f"/courses/{sandbox.id}/assignments/{quiz.id}/submissions", {"include[]": ["submission_history"]}
+    )
+    for s in (s for s in after if s.get("submitted_at")):
+        assert s.get("posted_at") is None, "a question score sent by upload was shown to the student"
+        answers = s["submission_history"][-1]["submission_data"]
+        assert any(f"Live test {STAMP}." in str(a.get("more_comments")) for a in answers)

@@ -183,8 +183,7 @@ def test_each_notebooks_facts_and_flags_are_in_its_row(fake: FakeCanvas, data_di
     _, report = notebooks(fake, data_dir, folder)
     line = row(report, "Quinn, Avery")
     assert "1 error outputs (NameError)" in line
-    assert "3 code cells never run" in line, "a blank cell doesn't count"
-    assert "run out of order in 2 places" in line
+    assert "| 3 | 2 | 1 |" in line, "3 never run (a blank cell doesn't count), 2 order breaks, 1 error"
     assert "headings" not in line.split("|")[-2], "3 headings is enough"
 
 
@@ -250,3 +249,41 @@ def test_json_prints_the_facts_for_the_skill(fake: FakeCanvas, data_dir: Path, f
     jordan = next(s for s in facts["students"] if s["student"] == "Ellis, Jordan")
     assert jordan["notebooks"] == [] and jordan["flags"] == ["no notebook"]
     assert (folder / "notebooks.md").is_file()
+
+
+# --- Tuned on a real class: what students actually write -----------------------
+
+
+def test_headings_without_a_space_and_bold_lines_count_as_headings(
+    fake: FakeCanvas, data_dir: Path, folder: Path
+) -> None:
+    put(folder, "quinn-avery", "nb.ipynb", notebook(md("#PART 1: EDA"), md("**Part 2**"), md("__Part 3__"), code("x", 1)))
+    _, report = notebooks(fake, data_dir, folder)
+    assert row(report, "Quinn, Avery").rstrip().endswith("| none |")
+
+
+def test_a_markdown_cell_starting_with_a_number_labels_that_question(
+    fake: FakeCanvas, data_dir: Path, folder: Path
+) -> None:
+    put(folder, "quinn-avery", "nb.ipynb", notebook(md("# Part 1\n# Part 2\n# Part 3"), md("14. Noise matters"),
+                                                    md("15.\nContract"), md("Steps:\n1. load\n2. clean")))
+    result = run(fake, data_dir, "notebooks", "bana4080-002", "Final Project Quiz", "--json")
+    avery = next(s for s in json.loads(result.stdout)["students"] if s["student"] == "Quinn, Avery")
+    assert avery["notebooks"][0]["labels"] == [14, 15], "a numbered list inside a cell isn't a label"
+
+
+def test_a_few_reruns_and_a_few_unrun_cells_are_not_flagged(fake: FakeCanvas, data_dir: Path, folder: Path) -> None:
+    counts = [1, 2, 1, 3, 2, 4, 3, 5, *[None] * 4, *range(6, 46)]
+    put(folder, "quinn-avery", "nb.ipynb", notebook(md("# Part 1\n# Part 2\n# Part 3"),
+                                                    *[code(f"x{i}", c) for i, c in enumerate(counts)]))
+    _, report = notebooks(fake, data_dir, folder)
+    assert row(report, "Quinn, Avery").rstrip().endswith("| none |"), "3 reruns and 4 of 52 unrun is normal"
+
+
+def test_many_reruns_and_many_unrun_cells_are_flagged(fake: FakeCanvas, data_dir: Path, folder: Path) -> None:
+    counts = [1, 2, 1, 3, 2, 4, 3, 5, 4, 6, *[None] * 5, *range(7, 47)]
+    put(folder, "quinn-avery", "nb.ipynb", notebook(md("# Part 1\n# Part 2\n# Part 3"),
+                                                    *[code(f"x{i}", c) for i, c in enumerate(counts)]))
+    _, report = notebooks(fake, data_dir, folder)
+    line = row(report, "Quinn, Avery")
+    assert "run out of order in 4 places" in line and "5 code cells never run" in line

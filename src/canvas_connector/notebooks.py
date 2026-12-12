@@ -25,12 +25,14 @@ SUMMARY_FILE = "submissions.md"
 COMMENT_PREFIX = "comment-"
 TEST_STUDENT = "Student, Test"
 
-UNRUN_COUNT = 3
+UNRUN_COUNT = 5
+ORDER_BREAKS = 3
 UNRUN_SHARE = 0.10
 MIN_HEADINGS = 3
 LABEL_SHARE = 0.5
 
-_HEADING = re.compile(r"^#{1,6} \S")
+_HEADING = re.compile(r"^#{1,6}\s*[^\s#]|^\*\*[^*].*\*\*$|^__[^_].*__$")
+_NUMBERED_CELL = re.compile(r"^\s*(\d+)[.)](?:\s|$)")
 _LABEL = re.compile(r"\bQuestion\s*(\d+)|\bQ\s*(\d+)\b", re.IGNORECASE)
 _MISSING_LINE = re.compile(r"^- (?P<name>.+?)(?: \(Canvas user id \d+\))?$")
 
@@ -107,7 +109,8 @@ def _facts(path: Path, data: dict[str, Any] | None) -> NotebookFacts:
     headings = tuple(line.strip() for c in markdown for line in _text(c).splitlines() if _HEADING.match(line.strip()))
     label_text = [_text(c) for c in markdown] + [
         line for c in code for line in _text(c).splitlines() if line.lstrip().startswith("#")]
-    labels = frozenset(int(a or b) for text in label_text for a, b in _LABEL.findall(text))
+    numbered = {int(m.group(1)) for c in markdown if (m := _NUMBERED_CELL.match(_text(c)))}
+    labels = frozenset({int(a or b) for text in label_text for a, b in _LABEL.findall(text)} | numbered)
     return NotebookFacts(file=path.name, ipynb_name=ipynb, code_cells=len(code), unrun=unrun, order_breaks=breaks,
                          errors=errors, markdown_cells=len(markdown), headings=headings, labels=labels)
 
@@ -120,7 +123,7 @@ def flags(facts: NotebookFacts, questions: range | None = None) -> list[str]:
         out.append(f"{len(facts.errors)} error outputs ({', '.join(dict.fromkeys(facts.errors))})")
     if facts.unrun >= UNRUN_COUNT or (facts.code_cells and facts.unrun / facts.code_cells > UNRUN_SHARE):
         out.append(f"{facts.unrun} code cells never run")
-    if facts.order_breaks > 1:
+    if facts.order_breaks > ORDER_BREAKS:
         out.append(f"run out of order in {facts.order_breaks} places")
     if len(facts.headings) < MIN_HEADINGS:
         out.append(f"{len(facts.headings)} headings")

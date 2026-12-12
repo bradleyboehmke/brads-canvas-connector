@@ -22,9 +22,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from canvas_connector.grading import POINTS_HEADING
-from canvas_connector.quiz_grading import COMMENT_HEADING, FUDGE_HEADING, NOTES_HEADING, QuestionNow, QuizQuestion
-
-USE_EXISTING_LINE = "Use: existing"
+from canvas_connector.quiz_grading import (
+    COMMENT_HEADING,
+    FUDGE_HEADING,
+    NOTES_HEADING,
+    USE_EXISTING,
+    QuestionNow,
+    QuizQuestion,
+)
 
 
 def roc_auc(labels: Sequence[int], scores: Sequence[float]) -> float:
@@ -50,6 +55,8 @@ def roc_auc(labels: Sequence[int], scores: Sequence[float]) -> float:
 
 
 # --- results and the curve ------------------------------------------------------
+
+PENALTY_POINTS = 2  # the Format penalty: once per file, however many problems it had
 
 VALID = "valid"
 RECOVERED = "recovered"
@@ -81,7 +88,7 @@ class CurveSettings:
     floor: float = 15
     top: float = 30
     unrecoverable: float = 15
-    penalty_points: float = 2
+    penalty_points: float = PENALTY_POINTS
 
 
 @dataclass(frozen=True)
@@ -126,7 +133,6 @@ def curve(
 
 # --- labels and predictions files -------------------------------------------------
 
-PENALTY_POINTS = 2  # the Format penalty: once per file, however many problems it had
 
 
 def read_labels(path: Path, column: str = "Status", positive: str = "Left") -> list[int]:
@@ -194,7 +200,7 @@ def read_predictions(path: Path, rows: int) -> ReadPredictions:
         header, body = [""] * len(header), found
         penalty = True
         notes.append("no header row")
-    if len(header) > 1 and header[0].lower() in ("", "unnamed: 0"):
+    if len(header) > 1 and header[0].lower() in ("", "index", "unnamed: 0"):
         header, body = header[1:], [row[1:] for row in body]
         penalty = True
         notes.append("leftover index column")
@@ -273,7 +279,7 @@ def score_student(submission: Path | None, recovered: Path | None, labels: list[
     """One student's predictions, from the first of: a valid CSV uploaded to
     the question; a CSV attached to a submission comment (Format penalty); a
     recovered file (Format penalty). Two CSVs at one step need Recovery, so
-    Brad picks which counts."""
+    Brad picks which counts: the command never moves on to a later step."""
     files = sorted(p for p in submission.iterdir() if p.is_file()) if submission and submission.is_dir() else []
     uploads = [p for p in files if p.name.startswith(f"question-{question}-")]
     comments = [p for p in files if p.name.startswith(COMMENT_PREFIX) and _is_csv(p)]
@@ -291,7 +297,9 @@ def score_student(submission: Path | None, recovered: Path | None, labels: list[
         problems.append(f"more than one CSV uploaded: {', '.join(p.name for p in upload_csvs)}")
     else:
         problems += [f"uploaded {p.name} ({p.suffix or 'no extension'}), not a CSV" for p in uploads]
-    if len(comments) == 1:
+    # With two uploaded CSVs Brad picks one, and the skill records his pick as
+    # a recovered file, so a comment CSV can't decide it.
+    if len(upload_csvs) <= 1 and len(comments) == 1:
         read = read_predictions(comments[0], len(labels))
         if read.values is not None:
             return _scored(VALID, read, labels, [f"sent as a comment attachment ({comments[0].name})", *read.notes], True)
@@ -362,7 +370,7 @@ def write_result(path: Path, question: QuizQuestion, result: Result, existing: Q
     if bounds is None:
         block = [f"## Question {question.number}: {question.name} (/{question.points:g})\n", "\n", *_result_lines(result)]
         if existing is not None and existing.scored:
-            block += ["\n", f"Existing score: {existing.points:g}\n", f"{USE_EXISTING_LINE}\n"]
+            block += ["\n", f"Existing score: {existing.points:g}\n", f"Use: {USE_EXISTING}\n"]
         block += ["\n", f"### {COMMENT_HEADING}\n", "\n", f"### {NOTES_HEADING}\n"]
         fudge = next((i for i, line in enumerate(lines) if line.startswith("## ") and FUDGE_HEADING.match(line[3:].strip())), None)
         if fudge is not None:
@@ -470,6 +478,16 @@ def report(students: Sequence[StudentResult], assignment: str, course: str, ques
 
 def plural_submissions(count: int) -> str:
     return f"{count} submission" if count == 1 else f"{count} submissions"
+
+
+def still_matches(recorded: Result, rescored: Result) -> bool:
+    """Whether what ``canvas predictions`` recorded still matches the files:
+    the same status and penalty, and the same AUC to the 4 decimals written."""
+    if (recorded.status, recorded.penalty) != (rescored.status, rescored.penalty):
+        return False
+    if recorded.auc is None or rescored.auc is None:
+        return recorded.auc is rescored.auc
+    return f"{recorded.auc:.4f}" == f"{rescored.auc:.4f}"
 
 
 # --- the Grading summary's curve section -----------------------------------------

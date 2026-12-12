@@ -602,8 +602,8 @@ def predictions(
             canvas_id: int | None = int(header.get("canvas_user_id", ""))
         except ValueError:
             canvas_id = None
-        now = existing.get(canvas_id) if canvas_id is not None else None
-        written = pr.write_result(path, q, setup.score(path), now)
+        canvas_now = existing.get(canvas_id) if canvas_id is not None else None
+        written = pr.write_result(path, q, setup.score(path), canvas_now)
         done.append(pr.StudentResult(header.get("student") or path.stem, path.stem, written))
     report_path = setup.folder / pr.REPORT_FILE.format(question=q.number)
     report_path.write_text(
@@ -619,11 +619,11 @@ def predictions(
 @click.argument("course")
 @click.argument("assignment")
 @labels_options
-@click.option("--base", type=float, default=25, show_default=True, help="Points for an AUC at the Course average.")
-@click.option("--spread", type=float, default=5, show_default=True, help="Points between the average and the best AUC.")
-@click.option("--floor", type=float, default=15, show_default=True, help="The fewest points for anyone with an AUC.")
-@click.option("--top", type=float, default=30, show_default=True, help="The most points.")
-@click.option("--unrecoverable", type=float, default=15, show_default=True,
+@click.option("--base", type=float, default=pr.CurveSettings.base, show_default=True, help="Points for an AUC at the Course average.")
+@click.option("--spread", type=float, default=pr.CurveSettings.spread, show_default=True, help="Points between the average and the best AUC.")
+@click.option("--floor", type=float, default=pr.CurveSettings.floor, show_default=True, help="The fewest points for anyone with an AUC.")
+@click.option("--top", type=float, default=pr.CurveSettings.top, show_default=True, help="The most points.")
+@click.option("--unrecoverable", type=float, default=pr.CurveSettings.unrecoverable, show_default=True,
               help="Points for a file whose predictions can't be recovered.")
 @click.option("--average", type=float, help="A frozen Course average AUC, given with --best, from the Grading summary.")
 @click.option("--best", type=float, help="A frozen Course best AUC, given with --average.")
@@ -661,15 +661,11 @@ def curve_command(
         if recorded.status == pr.UNRECOVERABLE:
             results[path] = recorded
             continue
-        now = setup.score(path)
-        if recorded.status == pr.NEEDS_RECOVERY:
-            results[path] = recorded
-        elif (now.status, now.penalty, now.auc is None) != (recorded.status, recorded.penalty, recorded.auc is None) or (
-            now.auc is not None and recorded.auc is not None and abs(now.auc - recorded.auc) > 0.00005
-        ):
+        rescored = setup.score(path)
+        if not pr.still_matches(recorded, rescored):
             stale.append(path)
         else:
-            results[path] = now
+            results[path] = rescored
     command = f"canvas predictions {setup.course.short_name} {setup.assignment.id} --question {q.number}"
     if unscored or stale:
         raise click.ClickException(
@@ -685,7 +681,8 @@ def curve_command(
         )
     settings = pr.CurveSettings(base, spread, floor, top, unrecoverable)
     frozen = (average, best) if average is not None and best is not None else None
-    found = pr.curve({str(p): r for p, r in results.items()}, settings, frozen)
+    by_key = {str(p): r for p, r in results.items()}
+    found = pr.curve(by_key, settings, frozen)
     click.echo(f"Curve for Question {q.number} in {setup.course.qualified_name}: average AUC {found.average:.4f}, "
                f"best {found.best:.4f}{' (frozen)' if frozen else ''}.")
     rows = sorted(results.items(), key=lambda item: (-found.scores[str(item[0])], item[1].status))
@@ -701,7 +698,7 @@ def curve_command(
         pr.write_score(path, q.number, found.scores[str(path)])
     summary = setup.folder / pr.SUMMARY_FILE
     pr.replace_summary_section(
-        summary, q.number, pr.curve_section(q, {str(p): r for p, r in results.items()}, found, settings, frozen is not None)
+        summary, q.number, pr.curve_section(q, by_key, found, settings, frozen is not None)
     )
     click.echo(f"Scored Question {q.number} in {plural(len(results), 'Feedback file')}.")
     click.echo(f"Wrote the curve to {summary}")

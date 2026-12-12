@@ -293,10 +293,12 @@ def test_files_that_need_no_fixing_cost_nothing(
     (csv(PERFECT, header="id,churn"), "columns named id and churn"),
     ("prediction\n" + "".join(f"{v}\n" for v in PERFECT), "no ID column"),
     (",id,prediction\n" + "".join(f"{i - 1},{i},{v}\n" for i, v in enumerate(PERFECT, start=1)), "leftover index column"),
+    ("index,id,prediction\n" + "".join(f"{i - 1},{i},{v}\n" for i, v in enumerate(PERFECT, start=1)),
+     "leftover index column"),
     ("Unnamed: 0,id,prediction\n" + "".join(f"{i - 1},{i},{v}\n" for i, v in enumerate(PERFECT, start=1)),
      "leftover index column"),
     (csv(PERFECT, ids=list(range(8))), "IDs counted from 0"),
-], ids=["other-names", "other-prediction-name", "one-column", "blank-index", "unnamed-index", "zero-based"])
+], ids=["other-names", "other-prediction-name", "one-column", "blank-index", "named-index", "unnamed-index", "zero-based"])
 def test_files_whose_contents_had_to_be_fixed_cost_the_format_penalty(
     fake: FakeCanvas, data_dir: Path, labels: Path, folder: Path, content: str, note: str
 ) -> None:
@@ -564,3 +566,18 @@ def test_the_curve_numbers_are_options(fake: FakeCanvas, data_dir: Path, labels:
     assert curve(fake, data_dir, labels, *options).exit_code == 0
     assert heading(folder, "quinn-avery") == "## Question 3: Predictions (10/30)"
     assert heading(folder, "hart-sam") == "## Question 3: Predictions (4/30)"
+
+
+def test_two_uploaded_csvs_never_fall_through_to_a_comment_csv(
+    fake: FakeCanvas, data_dir: Path, labels: Path, folder: Path
+) -> None:
+    put(folder, "quinn-avery", "question-3-a.csv", csv(ONE_SWAP))
+    put(folder, "quinn-avery", "question-3-b.csv", csv(INVERTED))
+    put(folder, "quinn-avery", "comment-c.csv", csv(PERFECT))
+    assert predictions(fake, data_dir, labels).exit_code == 0
+    assert lines(folder, "quinn-avery")["Status"] == "needs recovery"
+    recovered = folder / "grading-work" / "q3-recovered"
+    recovered.mkdir(parents=True)
+    (recovered / "quinn-avery.csv").write_text(csv(ONE_SWAP))  # the one Brad picked
+    assert predictions(fake, data_dir, labels).exit_code == 0
+    assert lines(folder, "quinn-avery") == {"ROC AUC": "0.9333", "Status": "recovered", "Format penalty": "2"}

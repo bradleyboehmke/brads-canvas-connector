@@ -139,12 +139,14 @@ canvas comment bana4080-001 "Lab 1" "Quinn" message.md --dry-run   # STUDENT is 
 
 The skill confirms the Course is cleared under UC policy on AI tools, downloads the work, writes a Draft grade and comment into every Feedback file plus a Grading summary, and stops. Then I go through the files and decide. To grade by hand instead, `canvas feedback bana4080-001 "Lab 1"` writes a blank Feedback file per student.
 
-A quiz's Predictions question, where students upload predicted probabilities for a hidden test set, is scored by ROC AUC and curved per Course:
+A quiz's Predictions question, where students upload predicted probabilities for a hidden test set, is scored by ROC AUC and curved across the Offering (ADR 0004):
 
 ```bash
 canvas predictions bana4080-001 "Final Project Quiz" --question 37 --labels path/to/labels.csv   # AUC, status and Format penalty into each Feedback file, plus q37-predictions.md
-canvas curve bana4080-001 "Final Project Quiz" --question 37 --labels path/to/labels.csv --dry-run  # the curve's table; without --dry-run, scores into the headings and the curve into the Grading summary
+canvas curve bana4080 "Final Project Quiz" --question 37 --labels path/to/labels.csv --cutoff 0.8 --dry-run  # one curve for every Course; without --dry-run, scores into the headings and the curve into each Grading summary
 ```
+
+Give a Course instead of the Offering to curve it on its own. With `--cutoff`, an AUC at or above it scores at least 25 before the Format penalty.
 
 <details>
 <summary>The Feedback file format</summary>

@@ -520,7 +520,7 @@ class PredictionsSetup:
     the labels, and each student's Feedback file and downloaded folder."""
 
     def __init__(
-        self, context: CommandContext, course: str, assignment: str, term: str | None, question: int,
+        self, context: CommandContext, course: Course, assignment: str, question: int,
         labels: Path, label_column: str, positive: str,
     ) -> None:
         if not pr.is_ignored_or_outside_repo(labels):
@@ -529,7 +529,7 @@ class PredictionsSetup:
                 "committed. Add it to that repository's .gitignore first."
             )
         root = student_data_folder(os.environ)
-        self.course = context.catalog.resolve_one(course, term)
+        self.course = course
         self.assignment = find_assignment(context.client, self.course, assignment)
         if self.assignment.quiz_id is None:
             raise click.ClickException(f"{self.assignment.name} is not a quiz; a Predictions question is a quiz question.")
@@ -584,7 +584,8 @@ def predictions(
     and writes q<N>-predictions.md in the assignment folder. Only counts are
     printed. Score the section with `canvas curve`.
     """
-    setup = PredictionsSetup(context, course, assignment, term, question, labels, label_column, positive)
+    setup = PredictionsSetup(context, context.catalog.resolve_one(course, term), assignment, question, labels,
+                             label_column, positive)
     q = setup.question
     existing = {
         a.submission.submitter.canvas_id: a.questions.get(q.id)
@@ -619,71 +620,89 @@ def predictions(
 @click.argument("course")
 @click.argument("assignment")
 @labels_options
-@click.option("--base", type=float, default=pr.CurveSettings.base, show_default=True, help="Points for an AUC at the Course average.")
+@click.option("--base", type=float, default=pr.CurveSettings.base, show_default=True, help="Points for an AUC at the average.")
 @click.option("--spread", type=float, default=pr.CurveSettings.spread, show_default=True, help="Points between the average and the best AUC.")
 @click.option("--floor", type=float, default=pr.CurveSettings.floor, show_default=True, help="The fewest points for anyone with an AUC.")
 @click.option("--top", type=float, default=pr.CurveSettings.top, show_default=True, help="The most points.")
 @click.option("--unrecoverable", type=float, default=pr.CurveSettings.unrecoverable, show_default=True,
               help="Points for a file whose predictions can't be recovered.")
-@click.option("--average", type=float, help="A frozen Course average AUC, given with --best, from the Grading summary.")
-@click.option("--best", type=float, help="A frozen Course best AUC, given with --average.")
+@click.option("--cutoff", type=float,
+              help="An AUC at or above this scores at least --base, before the Format penalty. Default: no cutoff.")
+@click.option("--average", type=float, help="A frozen average AUC, given with --best, from the Grading summary.")
+@click.option("--best", type=float, help="A frozen best AUC, given with --average.")
 @click.option("--dry-run", is_flag=True, help="Print the curve's table, and write nothing.")
 @term_option
 @pass_context
 def curve_command(
     context: CommandContext, course: str, assignment: str, question: int, labels: Path, label_column: str,
     positive: str, base: float, spread: float, floor: float, top: float, unrecoverable: float,
-    average: float | None, best: float | None, dry_run: bool, term: str | None,
+    cutoff: float | None, average: float | None, best: float | None, dry_run: bool, term: str | None,
 ) -> None:
-    """Curve a Course's Predictions question and score each Feedback file.
+    """Curve a Predictions question and score each Feedback file.
 
-    Reads what `canvas predictions` recorded, recomputes each AUC at full
-    precision from the same files, and writes each score into the question's
-    heading: min(top, max(floor, base + spread x (AUC - average) / (best -
-    average))), less 2 for a Format penalty and never below floor;
-    unrecoverable gets --unrecoverable and missing gets 0. Refuses while any
-    student needs Recovery. Writes the curve to the Grading summary; give its
-    --average and --best to score a late file without moving anyone else.
+    COURSE is a Course, curved on its own, or an Offering, whose Courses are
+    curved together: one average and best from every student in them. Reads
+    what `canvas predictions` recorded, recomputes each AUC at full precision
+    from the same files, and writes each score into the question's heading:
+    min(top, max(floor, base + spread x (AUC - average) / (best - average))),
+    raised to base for an AUC at or above --cutoff, less 2 for a Format
+    penalty and never below floor; unrecoverable gets --unrecoverable and
+    missing gets 0. Refuses, writing nothing in any Course, while any student
+    needs Recovery. Writes the curve to each Course's Grading summary; give
+    its --average and --best to score a late file without moving anyone else.
     Only counts and an unnamed table are printed.
     """
     if (average is None) != (best is None):
         raise click.UsageError("Give --average and --best together, to reuse a frozen curve.")
-    setup = PredictionsSetup(context, course, assignment, term, question, labels, label_column, positive)
-    q = setup.question
-    unscored: list[Path] = []
-    stale: list[Path] = []
+    setups = [
+        PredictionsSetup(context, found, assignment, question, labels, label_column, positive)
+        for found in context.catalog.resolve(course, term)
+    ]
     results: dict[Path, pr.Result] = {}
-    for path in setup.feedback:
-        recorded = pr.read_result(path, q.number)
-        if recorded is None or not setup.submission(path).is_dir():
-            unscored.append(path)
-            continue
-        if recorded.status == pr.UNRECOVERABLE:
-            results[path] = recorded
-            continue
-        rescored = setup.score(path)
-        if not pr.still_matches(recorded, rescored):
-            stale.append(path)
-        else:
-            results[path] = rescored
-    command = f"canvas predictions {setup.course.short_name} {setup.assignment.id} --question {q.number}"
-    if unscored or stale:
-        raise click.ClickException(
-            f"{plural(len(unscored) + len(stale), 'Feedback file')} {'has' if len(unscored) + len(stale) == 1 else 'have'} "
-            f"no up-to-date result for Question {q.number}. Run `{command}` first."
-        )
-    needs = sum(1 for r in results.values() if r.status == pr.NEEDS_RECOVERY)
-    if needs:
-        raise click.ClickException(
+    course_of: dict[Path, PredictionsSetup] = {}
+    behind: list[str] = []
+    waiting: list[tuple[PredictionsSetup, int]] = []
+    for setup in setups:
+        command = f"canvas predictions {setup.course.short_name} {setup.assignment.id} --question {question}"
+        out_of_date = 0
+        needs = 0
+        for path in setup.feedback:
+            recorded = pr.read_result(path, question)
+            if recorded is None or not setup.submission(path).is_dir():
+                out_of_date += 1
+                continue
+            if recorded.status == pr.UNRECOVERABLE:
+                results[path] = recorded
+            else:
+                rescored = setup.score(path)
+                if not pr.still_matches(recorded, rescored):
+                    out_of_date += 1
+                    continue
+                results[path] = rescored
+            course_of[path] = setup
+            needs += results[path].status == pr.NEEDS_RECOVERY
+        if out_of_date:
+            behind.append(
+                f"{plural(out_of_date, 'Feedback file')} {'has' if out_of_date == 1 else 'have'} no up-to-date "
+                f"result for Question {question}. Run `{command}` first."
+            )
+        if needs:
+            waiting.append((setup, needs))
+    if behind:
+        raise click.ClickException("\n".join(behind))
+    if waiting:
+        raise click.ClickException("\n".join(
             f"{plural(needs, 'student')} {'needs' if needs == 1 else 'need'} recovery: see "
-            f"{setup.folder / pr.REPORT_FILE.format(question=q.number)}. Recover or mark each one, then run "
-            f"`{command}` again."
-        )
-    settings = pr.CurveSettings(base, spread, floor, top, unrecoverable)
+            f"{setup.folder / pr.REPORT_FILE.format(question=question)}. Recover or mark each one, then run "
+            f"`canvas predictions {setup.course.short_name} {setup.assignment.id} --question {question}` again."
+            for setup, needs in waiting
+        ))
+    settings = pr.CurveSettings(base, spread, floor, top, unrecoverable, cutoff=cutoff)
     frozen = (average, best) if average is not None and best is not None else None
     by_key = {str(p): r for p, r in results.items()}
     found = pr.curve(by_key, settings, frozen)
-    click.echo(f"Curve for Question {q.number} in {setup.course.qualified_name}: average AUC {found.average:.4f}, "
+    names = [setup.course.qualified_name for setup in setups]
+    click.echo(f"Curve for Question {question} in {', '.join(names)}: average AUC {found.average:.4f}, "
                f"best {found.best:.4f}{' (frozen)' if frozen else ''}.")
     rows = sorted(results.items(), key=lambda item: (-found.scores[str(item[0])], item[1].status))
     emit_table(
@@ -694,14 +713,20 @@ def curve_command(
     if dry_run:
         click.echo("Dry run: nothing written.")
         return
-    for path in results:
-        pr.write_score(path, q.number, found.scores[str(path)])
-    summary = setup.folder / pr.SUMMARY_FILE
-    pr.replace_summary_section(
-        summary, q.number, pr.curve_section(q, by_key, found, settings, frozen is not None)
-    )
-    click.echo(f"Scored Question {q.number} in {plural(len(results), 'Feedback file')}.")
-    click.echo(f"Wrote the curve to {summary}")
+    pooled = sum(1 for r in results.values() if r.auc is not None)
+    for setup in setups:
+        mine = {str(p): r for p, r in results.items() if course_of[p] is setup}
+        for key in mine:
+            pr.write_score(Path(key), question, found.scores[key])
+        summary = setup.folder / pr.SUMMARY_FILE
+        pr.replace_summary_section(
+            summary, question,
+            pr.curve_section(setup.question, mine, found, settings, frozen is not None, pooled,
+                             names if len(setups) > 1 else []),
+        )
+        click.echo(f"Scored Question {question} in {plural(len(mine), 'Feedback file')} of "
+                   f"{setup.course.qualified_name}.")
+        click.echo(f"Wrote the curve to {summary}")
 
 
 @cli.command("release-grades")

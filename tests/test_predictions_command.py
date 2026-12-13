@@ -581,3 +581,89 @@ def test_two_uploaded_csvs_never_fall_through_to_a_comment_csv(
     (recovered / "quinn-avery.csv").write_text(csv(ONE_SWAP))  # the one Brad picked
     assert predictions(fake, data_dir, labels).exit_code == 0
     assert lines(folder, "quinn-avery") == {"ROC AUC": "0.9333", "Status": "recovered", "Format penalty": "2"}
+
+
+# --- The cutoff and an Offering-wide curve ----------------------------------------
+
+
+def test_the_cutoff_raises_a_good_auc_to_base_and_the_summary_records_it(
+    fake: FakeCanvas, data_dir: Path, labels: Path, scored_course: Path
+) -> None:
+    folder = scored_course
+    # Average 0.95, best 1: park-casey's 0.8667 curves to 16.6667; at or above the 0.85 cutoff it gets 25.
+    assert curve(fake, data_dir, labels, "--cutoff", "0.85").exit_code == 0
+    assert heading(folder, "park-casey") == "## Question 3: Predictions (25/30)"
+    assert heading(folder, "ellis-jordan") == "## Question 3: Predictions (25/30)"
+    assert heading(folder, "quinn-avery") == "## Question 3: Predictions (30/30)"
+    curved = (folder / "grading-summary.md").read_text().split("# Question 3 (curved)")[1]
+    assert "an AUC of at least 0.85 scores at least 25" in curved
+    assert "--cutoff 0.85`" in curved
+
+
+# Course 001's two students: one AUC 1, one 0.8667.
+STUDENTS_001 = [(21, "Rowe", "Kim"), (22, "Bell", "Ash")]
+
+
+@pytest.fixture
+def offering(fake: FakeCanvas, data_dir: Path, labels: Path, scored_course: Path) -> Path:
+    fake.routes |= {
+        "/courses/101/assignments": [QUIZ],
+        "/courses/101/quizzes/6001/questions": QUESTIONS,
+        "/courses/101/assignments/5005/submissions": [
+            submission(uid, last, first, scored(60, 1), unscored(61), unscored(63), unscored(64))
+            for uid, last, first in STUDENTS_001
+        ],
+        "/courses/101/quizzes/6001/submissions": {"quiz_submissions": [
+            {"id": 7000 + uid, "user_id": uid, "attempt": 1, "workflow_state": "pending_review"}
+            for uid, _, _ in STUDENTS_001
+        ]},
+    }
+    for command in ("download", "feedback"):
+        assert run(fake, data_dir, command, "bana4080-001", "Final Project Quiz").exit_code == 0
+    other = data_dir / "26FS" / "bana4080-001-full" / "final-project-quiz"
+    put(other, "rowe-kim", "question-3-predictions.csv", csv(PERFECT))
+    put(other, "bell-ash", "question-3-predictions.csv", csv(TWO_SWAPS))
+    result = run(fake, data_dir, "predictions", "bana4080-001", "Final Project Quiz", "--question", "3",
+                 "--labels", str(labels))
+    assert result.exit_code == 0, result.output
+    return other
+
+
+def curve_offering(fake: FakeCanvas, data_dir: Path, labels: Path, *options: str) -> Result:
+    return run(fake, data_dir, "curve", "bana4080", "Final Project Quiz", "--question", "3",
+               "--labels", str(labels), *options)
+
+
+def test_an_offering_is_curved_together_and_each_course_gets_its_scores_and_summary(
+    fake: FakeCanvas, data_dir: Path, labels: Path, scored_course: Path, offering: Path
+) -> None:
+    result = curve_offering(fake, data_dir, labels)
+    assert result.exit_code == 0, result.output
+    # AUCs 1, 0.9333, 0.8667, 1 (002) and 1, 0.8667 (001): average 0.9444, best 1.
+    assert "average AUC 0.9444, best 1.0000" in result.output
+    assert heading(scored_course, "ellis-jordan") == "## Question 3: Predictions (24/30)"
+    assert heading(offering, "rowe-kim") == "## Question 3: Predictions (30/30)"
+    assert heading(offering, "bell-ash") == "## Question 3: Predictions (18/30)"
+    for name in ("Quinn", "Ellis", "Rowe", "Bell"):
+        assert name not in result.output
+    for folder, students in ((scored_course, 6), (offering, 2)):
+        curved = (folder / "grading-summary.md").read_text().split("# Question 3 (curved)")[1]
+        assert "from 6 students with an AUC across bana4080-001-full, bana4080-002-full" in curved
+        assert sum(int(row.split("|")[2]) for row in curved.split("## Score distribution")[1]
+                   .split("## Counts")[0].splitlines() if row.startswith("| ") and "Score" not in row) == students
+
+
+def test_an_offering_curve_refuses_and_writes_nothing_while_one_course_needs_recovery(
+    fake: FakeCanvas, data_dir: Path, labels: Path, scored_course: Path, offering: Path
+) -> None:
+    put(offering, "bell-ash", "question-3-predictions.xlsx", b"PK\x03\x04")
+    (offering / "submissions" / "bell-ash" / "question-3-predictions.csv").unlink()
+    assert run(fake, data_dir, "predictions", "bana4080-001", "Final Project Quiz", "--question", "3",
+               "--labels", str(labels)).exit_code == 0
+    before = {p: p.read_text() for f in (scored_course, offering) for p in (f / "feedback").iterdir()}
+    result = curve_offering(fake, data_dir, labels)
+    assert result.exit_code != 0
+    assert "1 student needs recovery" in result.output
+    assert {p: p.read_text() for p in before} == before
+    assert not (scored_course / "grading-summary.md").exists()
+    assert not (offering / "grading-summary.md").exists()

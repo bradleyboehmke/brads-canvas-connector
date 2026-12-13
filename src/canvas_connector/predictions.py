@@ -81,7 +81,8 @@ class Result:
 class CurveSettings:
     """The published formula's numbers: score = base + spread x (AUC - average)
     / (best - average), kept within floor and top, less the Format penalty,
-    and never below floor for anyone with an AUC."""
+    and never below floor for anyone with an AUC. With a cutoff, an AUC at or
+    above it scores at least base before the Format penalty comes off."""
 
     base: float = 25
     spread: float = 5
@@ -89,6 +90,7 @@ class CurveSettings:
     top: float = 30
     unrecoverable: float = 15
     penalty_points: float = PENALTY_POINTS
+    cutoff: float | None = None
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,8 @@ def curve(
         else:
             points = settings.base
         points = min(settings.top, max(settings.floor, points))
+        if settings.cutoff is not None and result.auc >= settings.cutoff:
+            points = max(settings.base, points)
         if result.penalty:
             points = max(settings.floor, points - settings.penalty_points)
         scores[key] = round(points, 4)
@@ -496,22 +500,30 @@ SUMMARY_FILE = "grading-summary.md"
 
 
 def curve_section(
-    question: QuizQuestion, results: Mapping[str, Result], found: Curve, settings: CurveSettings, frozen: bool
+    question: QuizQuestion, results: Mapping[str, Result], found: Curve, settings: CurveSettings, frozen: bool,
+    pooled: int | None = None, courses: Sequence[str] = (),
 ) -> str:
-    """The curve as the Grading summary records it: the average and best (and
-    how to freeze them), the score distribution and the counts by status. No names."""
+    """The curve as one Course's Grading summary records it: the average and
+    best (and how to freeze them), then that Course's score distribution and
+    counts by status. ``pooled`` students with an AUC set the average, across
+    ``courses`` when the Offering was curved together. No names."""
     s = settings
-    with_auc = [found.scores[k] for k, r in results.items() if r.auc is not None]
-    source = "frozen" if frozen else f"from {len(with_auc)} students with an AUC"
+    if pooled is None:
+        pooled = sum(1 for r in results.values() if r.auc is not None)
+    across = f" across {', '.join(courses)}" if courses else ""
+    source = "frozen" if frozen else f"from {pooled} students with an AUC{across}"
+    cutoff = (f"; an AUC of at least {s.cutoff:g} scores at least {s.base:g} before the Format penalty"
+              if s.cutoff is not None else "")
+    keep = f" --cutoff {s.cutoff!r}" if s.cutoff is not None else ""
     lines = [
         f"# Question {question.number} (curved)",
         "",
         f"- Average AUC: {found.average:.4f} ({source})",
         f"- Best AUC: {found.best:.4f}",
         f"- Formula: min({s.top:g}, max({s.floor:g}, {s.base:g} + {s.spread:g} x (AUC - average) / (best - average))), "
-        f"less {s.penalty_points:g} for a Format penalty, never below {s.floor:g}; unrecoverable {s.unrecoverable:g}; "
-        "missing 0.",
-        f"- To freeze this curve for a late file: `--average {found.average!r} --best {found.best!r}`",
+        f"less {s.penalty_points:g} for a Format penalty, never below {s.floor:g}{cutoff}; "
+        f"unrecoverable {s.unrecoverable:g}; missing 0.",
+        f"- To freeze this curve for a late file: `--average {found.average!r} --best {found.best!r}{keep}`",
         "",
         "## Score distribution",
         "",
@@ -519,7 +531,7 @@ def curve_section(
         "|---|---|",
     ]
     bands: dict[int, int] = {}
-    for score in found.scores.values():
+    for score in (found.scores[k] for k in results):
         bands[math.floor(score)] = bands.get(math.floor(score), 0) + 1
     for band in sorted(bands, reverse=True):
         label = f"{band}" if band >= s.top or band == 0 else f"{band} to under {band + 1}"

@@ -69,7 +69,7 @@ Points taken off one question's score because the student's file had to be fixed
 _Avoid_: Deduction (the Notebook check's word for Fudge points), fudge
 
 **Predictions question**:
-A quiz file-upload question where each student uploads predicted probabilities for a hidden test set, scored by the ROC AUC against hidden labels and then curved within each Course.
+A quiz file-upload question where each student uploads predicted probabilities for a hidden test set, scored by the ROC AUC against hidden labels and then curved across the Offering, with a cutoff above which an AUC scores at least the base (ADR 0004).
 _Avoid_: Competition question, leaderboard
 
 **Recovery**:

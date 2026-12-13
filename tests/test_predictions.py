@@ -93,3 +93,31 @@ def test_the_curve_numbers_are_settings_for_another_competition() -> None:
 def test_a_frozen_curve_needs_best_above_average() -> None:
     with pytest.raises(ValueError):
         curve({"a": scored(0.9)}, frozen=(0.9, 0.8))
+
+
+# --- The cutoff: a good model never scores below base ------------------------------
+
+
+def test_an_auc_at_or_above_the_cutoff_scores_at_least_base() -> None:
+    # average 0.8, best 0.9: 0.75 curves to 22.5 and 0.7 to 20; with a 0.75 cutoff
+    # the first is raised to 25 and the second, below the cutoff, keeps its 20.
+    settings = CurveSettings(cutoff=0.75)
+    found = curve({"at": scored(0.75), "below": scored(0.7)}, settings, frozen=(0.8, 0.9))
+    assert found.scores == {"at": 25, "below": 20}
+
+
+def test_the_cutoff_leaves_scores_above_base_alone() -> None:
+    found = curve({"a": scored(0.85), "b": scored(0.9)}, CurveSettings(cutoff=0.75), frozen=(0.8, 0.9))
+    assert found.scores == {"a": 27.5, "b": 30}
+
+
+def test_the_format_penalty_comes_off_after_the_cutoff() -> None:
+    # 0.76 curves to 23, raised to 25 by the cutoff, less 2: 23.
+    found = curve({"a": scored(0.76, 2)}, CurveSettings(cutoff=0.75), frozen=(0.8, 0.9))
+    assert found.scores == {"a": 23}
+
+
+def test_with_no_cutoff_the_published_formula_is_unchanged() -> None:
+    assert CurveSettings().cutoff is None
+    found = curve({"a": scored(0.75)}, frozen=(0.8, 0.9))
+    assert found.scores == {"a": 22.5}

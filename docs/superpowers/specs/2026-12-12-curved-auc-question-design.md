@@ -76,7 +76,7 @@ Calls made in the conversation and agreed by Brad:
 - A CSV whose only difference is its filename (`predictions (1).csv`, `predictions .csv`, the student's name in it) has no penalty: the penalty is for contents that had to be fixed. The command never looks at the filename beyond the `question-N-` prefix and the `.csv` extension.
 - Nothing that has an AUC drops below 15 after the penalty.
 - Recovered files count toward the section's average and best: their AUC is real model performance, and the penalty covers the format.
-- Each section is curved separately, as the project write-up says.
+- Each section is curved separately, as the project write-up says. (Superseded on 2026-12-13 by ADR 0004: the Offering is curved together, with an AUC cutoff.)
 - Comment tiers, adjusted after Brad sees the distribution: about 28 points and up, a short "Great job" with the AUC and where it placed; the middle, one concrete suggestion from their Part 3 code; under about 20, the likely cause from reading Part 3.
 
 ## Design

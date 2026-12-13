@@ -275,12 +275,14 @@ def score_one(fake: FakeCanvas, data_dir: Path, labels: Path, folder: Path, name
 
 @pytest.mark.parametrize("name, content", [
     ("question-3-predictions (1).csv", csv(PERFECT)),
+    ("question-3-predictions.csv (part 3)", csv(PERFECT)),
+    ("question-3-predictions.csv (1)", csv(PERFECT)),
     ("question-3-Quinn Avery predictions .CSV", csv(PERFECT)),
     ("question-3-predictions.csv", csv(PERFECT, header="ID,Prediction")),
     ("question-3-predictions.csv", "prediction,id\n" + "".join(f"{v},{i}\n" for i, v in enumerate(PERFECT, start=1))),
     ("question-3-predictions.csv", "﻿" + csv(PERFECT, eol="\r\n")),
     ("question-3-predictions.csv", csv([PERFECT[i - 1] for i in (3, 1, 8, 2, 7, 4, 6, 5)], ids=[3, 1, 8, 2, 7, 4, 6, 5])),
-], ids=["copy-number", "own-name", "column-case", "columns-by-name", "bom-crlf", "shuffled-ids"])
+], ids=["copy-number", "part-after-extension", "copy-after-extension", "own-name", "column-case", "columns-by-name", "bom-crlf", "shuffled-ids"])
 def test_files_that_need_no_fixing_cost_nothing(
     fake: FakeCanvas, data_dir: Path, labels: Path, folder: Path, name: str, content: str
 ) -> None:
@@ -330,6 +332,15 @@ def test_files_that_cannot_be_scored_need_recovery_with_the_reason(
     found = score_one(fake, data_dir, labels, folder, "question-3-predictions.csv", content)
     assert (found["ROC AUC"], found["Status"]) == ("", "needs recovery")
     assert reason in found["Notes"]
+
+
+@pytest.mark.parametrize("name", ["question-3-predictions.xlsx (1)", "question-3-predictions.csv.xlsx",
+                                  "question-3-predictions.csv notes.txt"])
+def test_a_name_that_only_mentions_csv_is_not_a_csv(
+    fake: FakeCanvas, data_dir: Path, labels: Path, folder: Path, name: str
+) -> None:
+    found = score_one(fake, data_dir, labels, folder, name, csv(PERFECT))
+    assert (found["Status"], found["Notes"]) == ("needs recovery", f"uploaded {name} (.{name.rsplit('.', 1)[1]}), not a CSV")
 
 
 # --- Which file counts ------------------------------------------------------------------

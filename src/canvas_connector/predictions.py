@@ -316,8 +316,13 @@ def score_student(submission: Path | None, recovered: Path | None, labels: list[
     return Result(NEEDS_RECOVERY, None, 0, tuple(problems))
 
 
+# A .csv extension, then at most a copy or part marker a browser or Canvas
+# added after it: "predictions.csv (1)", "predictions.csv (part 3)".
+_CSV_NAME = re.compile(r"\.csv(\s*\([^()]*\))?\s*$", re.IGNORECASE)
+
+
 def _is_csv(path: Path) -> bool:
-    return path.suffix.lower() == ".csv"
+    return _CSV_NAME.search(path.name) is not None
 
 
 def _scored(status: str, read: ReadPredictions, labels: list[int], notes: list[str], penalty: bool) -> Result:

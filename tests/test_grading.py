@@ -377,6 +377,17 @@ def test_upload_with_yes_leaves_a_released_grade_unchanged_and_says_so(grading: 
     assert "run `canvas upload bana4080-002 5001 --term 26FS` without --yes to confirm it" in result.stdout
 
 
+def test_a_posted_submission_with_no_score_yet_counts_as_released(grading: FakeCanvas, data_dir: Path) -> None:
+    subs = graded(15, True, {}, [])
+    subs[0] = {**subs[0], "score": None}
+    grading.routes["/courses/102/assignments/5001/submissions"] = subs
+    write_feedback(data_dir, "quinn-avery.md", AVERY)
+    result = run(grading, data_dir, "upload", "bana4080-002", "Lab 1", "--yes")
+    assert result.exit_code == 0, result.output
+    assert grading.writes() == []
+    assert "Skipped Quinn, Avery's Released grade" in result.stdout
+
+
 def test_an_assignment_that_already_hides_grades_is_left_as_it_is(grading: FakeCanvas, data_dir: Path) -> None:
     assignments = saved("assignments")
     assignments[0]["post_manually"] = True

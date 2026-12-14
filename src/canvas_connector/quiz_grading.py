@@ -328,7 +328,7 @@ class PlannedQuizGrade:
     attempt: int
     changes: list[QuestionChange]
     kept: list[QuestionGrade]  # questions whose existing score stays, as the file says
-    released: bool  # students can already see this submission's grade
+    released: bool  # posted: students see this submission's grade, or will the moment it has one
     fudge_points: float | None = None  # the file's fudge points, when they differ from Canvas's
     fudge_was: float = 0  # the fudge points Canvas holds now
 
@@ -401,7 +401,7 @@ def _plan(f: QuizFeedbackFile, attempt: QuizAttempt, quiz_submission: dict[str, 
         attempt=int(quiz_submission["attempt"]),
         changes=changes,
         kept=kept,
-        released=attempt.raw.get("posted_at") is not None and attempt.raw.get("score") is not None,
+        released=attempt.raw.get("posted_at") is not None,  # posted: any score shows at once, even a first one
         fudge_points=f.fudge_points if f.fudge_points is not None and abs(f.fudge_points - fudge_was) > 1e-6 else None,
         fudge_was=fudge_was,
     )

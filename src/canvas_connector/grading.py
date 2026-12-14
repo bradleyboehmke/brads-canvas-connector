@@ -372,6 +372,8 @@ def plan_grade(grade: Grade, raw: dict[str, Any]) -> PlannedGrade:
 def score_problem(score: float, assignment: Assignment) -> str | None:
     """Why a score can't be given for the assignment, if it can't."""
     possible = assignment.points_possible
+    if possible == 0:  # Extra credit: any score adds to what the student earned, nothing to what's possible
+        return f"score {format_score(score)} is below 0" if score < 0 else None
     if possible is not None and not 0 <= score <= possible:
         return f"score {format_score(score)} is outside 0-{format_score(possible)}"
     return None

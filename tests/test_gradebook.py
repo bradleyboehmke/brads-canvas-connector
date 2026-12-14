@@ -159,6 +159,33 @@ def test_a_csv_without_login_id_and_score_columns_is_refused(fake: FakeCanvas, d
     assert "needs login_id and score columns" in result.output
 
 
+def test_a_score_above_the_points_possible_is_refused(fake: FakeCanvas, data_dir: Path, tmp_path: Path) -> None:
+    path = scores_csv(tmp_path, "login_id,score\nquinnav,12\n")
+    result = run(fake, data_dir, "upload-scores", "bana4080-002", "Reflection", path, "--dry-run")
+    assert result.exit_code != 0
+    assert "score 12 is outside 0-10" in result.output
+
+
+def test_a_zero_point_assignment_takes_any_score_as_extra_credit(
+    fake: FakeCanvas, data_dir: Path, tmp_path: Path
+) -> None:
+    fake.routes["/courses/102/assignments"] = [
+        {**a, "points_possible": 0.0} if a["id"] == 5004 else a for a in saved("assignments")
+    ]
+    path = scores_csv(tmp_path, "login_id,score\nquinnav,16\nmossry,-1\n")
+    result = run(fake, data_dir, "upload-scores", "bana4080-002", "Reflection", path, "--dry-run")
+    assert "row 3: score -1 is below 0" in result.output
+    assert fake.writes() == []
+
+    path = scores_csv(tmp_path, "login_id,score\nquinnav,16\n")
+    result = run(fake, data_dir, "upload-scores", "bana4080-002", "Reflection", path, answer="y\n")
+    assert result.exit_code == 0, result.output
+    _policy, *grades = sent(fake)
+    assert grades == [
+        ("PUT", "/courses/102/assignments/5004/submissions/11", {"submission": {"posted_grade": "16"}}),
+    ]
+
+
 def test_upload_scores_refuses_an_assignment_graded_per_group(
     fake: FakeCanvas, data_dir: Path, tmp_path: Path
 ) -> None:

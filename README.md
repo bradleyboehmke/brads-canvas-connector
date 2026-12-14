@@ -226,6 +226,8 @@ canvas gradebook bana4080                                      # one gradebook.c
 canvas upload-scores bana4080-001 "Participation" scores.csv   # login_id and score columns; --dry-run first
 ```
 
+A score must fall between 0 and the assignment's points. A 0-point assignment is extra credit, so it takes any score of 0 or more.
+
 ## For developers
 
 ```bash

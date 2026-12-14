@@ -82,7 +82,8 @@ class CurveSettings:
     """The published formula's numbers: score = base + spread x (AUC - average)
     / (best - average), kept within floor and top, less the Format penalty,
     and never below floor for anyone with an AUC. With a cutoff, an AUC at or
-    above it scores at least base before the Format penalty comes off."""
+    above it scores at least base before the Format penalty comes off. With
+    the penalty waived, a Format penalty is still recorded but costs nothing."""
 
     base: float = 25
     spread: float = 5
@@ -91,6 +92,7 @@ class CurveSettings:
     unrecoverable: float = 15
     penalty_points: float = PENALTY_POINTS
     cutoff: float | None = None
+    waive_penalty: bool = False
 
 
 @dataclass(frozen=True)
@@ -129,7 +131,7 @@ def curve(
         points = min(settings.top, max(settings.floor, points))
         if settings.cutoff is not None and result.auc >= settings.cutoff:
             points = max(settings.base, points)
-        if result.penalty:
+        if result.penalty and not settings.waive_penalty:
             points = max(settings.floor, points - settings.penalty_points)
         scores[key] = round(points, 4)
     return Curve(scores, average, best)
@@ -520,13 +522,18 @@ def curve_section(
     cutoff = (f"; an AUC of at least {s.cutoff:g} scores at least {s.base:g} before the Format penalty"
               if s.cutoff is not None else "")
     keep = f" --cutoff {s.cutoff!r}" if s.cutoff is not None else ""
+    penalty = ("Format penalty waived" if s.waive_penalty
+               else f"less {s.penalty_points:g} for a Format penalty")
+    if s.waive_penalty:
+        keep += " --no-penalty"
+        cutoff = cutoff.replace(" before the Format penalty", "")
     lines = [
         f"# Question {question.number} (curved)",
         "",
         f"- Average AUC: {found.average:.4f} ({source})",
         f"- Best AUC: {found.best:.4f}",
         f"- Formula: min({s.top:g}, max({s.floor:g}, {s.base:g} + {s.spread:g} x (AUC - average) / (best - average))), "
-        f"less {s.penalty_points:g} for a Format penalty, never below {s.floor:g}{cutoff}; "
+        f"{penalty}, never below {s.floor:g}{cutoff}; "
         f"unrecoverable {s.unrecoverable:g}; missing 0.",
         f"- To freeze this curve for a late file: `--average {found.average!r} --best {found.best!r}{keep}`",
         "",

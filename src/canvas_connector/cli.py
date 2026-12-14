@@ -628,6 +628,8 @@ def predictions(
               help="Points for a file whose predictions can't be recovered.")
 @click.option("--cutoff", type=float,
               help="An AUC at or above this scores at least --base, before the Format penalty. Default: no cutoff.")
+@click.option("--no-penalty", "waive_penalty", is_flag=True,
+              help="Waive the Format penalty: a penalized file scores as if it had none. The penalty is still recorded.")
 @click.option("--average", type=float, help="A frozen average AUC, given with --best, from the Grading summary.")
 @click.option("--best", type=float, help="A frozen best AUC, given with --average.")
 @click.option("--dry-run", is_flag=True, help="Print the curve's table, and write nothing.")
@@ -636,7 +638,8 @@ def predictions(
 def curve_command(
     context: CommandContext, course: str, assignment: str, question: int, labels: Path, label_column: str,
     positive: str, base: float, spread: float, floor: float, top: float, unrecoverable: float,
-    cutoff: float | None, average: float | None, best: float | None, dry_run: bool, term: str | None,
+    cutoff: float | None, waive_penalty: bool, average: float | None, best: float | None, dry_run: bool,
+    term: str | None,
 ) -> None:
     """Curve a Predictions question and score each Feedback file.
 
@@ -646,10 +649,11 @@ def curve_command(
     from the same files, and writes each score into the question's heading:
     min(top, max(floor, base + spread x (AUC - average) / (best - average))),
     raised to base for an AUC at or above --cutoff, less 2 for a Format
-    penalty and never below floor; unrecoverable gets --unrecoverable and
-    missing gets 0. Refuses, writing nothing in any Course, while any student
-    needs Recovery. Writes the curve to each Course's Grading summary; give
-    its --average and --best to score a late file without moving anyone else.
+    penalty (unless --no-penalty waives it) and never below floor;
+    unrecoverable gets --unrecoverable and missing gets 0. Refuses, writing
+    nothing in any Course, while any student needs Recovery. Writes the curve
+    to each Course's Grading summary; give its --average and --best to score
+    a late file without moving anyone else.
     Only counts and an unnamed table are printed.
     """
     if (average is None) != (best is None):
@@ -697,7 +701,7 @@ def curve_command(
             f"`canvas predictions {setup.course.short_name} {setup.assignment.id} --question {question}` again."
             for setup, needs in waiting
         ))
-    settings = pr.CurveSettings(base, spread, floor, top, unrecoverable, cutoff=cutoff)
+    settings = pr.CurveSettings(base, spread, floor, top, unrecoverable, cutoff=cutoff, waive_penalty=waive_penalty)
     frozen = (average, best) if average is not None and best is not None else None
     by_key = {str(p): r for p, r in results.items()}
     found = pr.curve(by_key, settings, frozen)

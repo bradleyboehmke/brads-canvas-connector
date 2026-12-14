@@ -65,7 +65,7 @@ Points added to or taken off a quiz's total score, outside any question, as in S
 _Avoid_: Adjustment, penalty, bonus
 
 **Format penalty**:
-Points taken off one question's score because the student's file had to be fixed before it could be scored, such as predictions recovered from a spreadsheet or sent in the wrong layout. It stays inside that question's score and is never Fudge points.
+Points taken off one question's score because the student's file had to be fixed before it could be scored, such as predictions recovered from a spreadsheet or sent in the wrong layout. It stays inside that question's score and is never Fudge points. When a competition waives it (`canvas curve --no-penalty`), it is still recorded but costs nothing.
 _Avoid_: Deduction (the Notebook check's word for Fudge points), fudge
 
 **Predictions question**:

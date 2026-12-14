@@ -611,6 +611,22 @@ def test_the_cutoff_raises_a_good_auc_to_base_and_the_summary_records_it(
     assert "--cutoff 0.85`" in curved
 
 
+def test_no_penalty_scores_a_penalized_file_without_the_2_points_and_the_summary_records_it(
+    fake: FakeCanvas, data_dir: Path, labels: Path, scored_course: Path
+) -> None:
+    folder = scored_course
+    # lane-drew's AUC 1 file had the wrong header: 28 with the penalty, 30 with it waived.
+    result = curve(fake, data_dir, labels, "--no-penalty")
+    assert result.exit_code == 0, result.output
+    assert heading(folder, "lane-drew") == "## Question 3: Predictions (30/30)"
+    assert heading(folder, "ellis-jordan") == "## Question 3: Predictions (23.3333/30)"
+    assert "Format penalty: 2" in (folder / "feedback" / "lane-drew.md").read_text()  # still recorded
+    curved = (folder / "grading-summary.md").read_text().split("# Question 3 (curved)")[1]
+    assert "Format penalty waived" in curved
+    assert "less 2 for a Format penalty" not in curved
+    assert "--no-penalty`" in curved  # the freeze line keeps it, so a late file is scored the same way
+
+
 # Course 001's two students: one AUC 1, one 0.8667.
 STUDENTS_001 = [(21, "Rowe", "Kim"), (22, "Bell", "Ash")]
 

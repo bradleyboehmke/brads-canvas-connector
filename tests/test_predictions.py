@@ -117,6 +117,13 @@ def test_the_format_penalty_comes_off_after_the_cutoff() -> None:
     assert found.scores == {"a": 23}
 
 
+def test_a_waived_format_penalty_takes_nothing_off() -> None:
+    # 0.76 curves to 23, raised to 25 by the cutoff; with the penalty waived it keeps 25.
+    found = curve({"a": scored(0.76, 2), "b": scored(0.85, 2)}, CurveSettings(cutoff=0.75, waive_penalty=True),
+                  frozen=(0.8, 0.9))
+    assert found.scores == {"a": 25, "b": 27.5}
+
+
 def test_with_no_cutoff_the_published_formula_is_unchanged() -> None:
     assert CurveSettings().cutoff is None
     found = curve({"a": scored(0.75)}, frozen=(0.8, 0.9))

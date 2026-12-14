@@ -146,7 +146,7 @@ canvas predictions bana4080-001 "Final Project Quiz" --question 37 --labels path
 canvas curve bana4080 "Final Project Quiz" --question 37 --labels path/to/labels.csv --cutoff 0.8 --dry-run  # one curve for every Course; without --dry-run, scores into the headings and the curve into each Grading summary
 ```
 
-Give a Course instead of the Offering to curve it on its own. With `--cutoff`, an AUC at or above it scores at least 25 before the Format penalty.
+Give a Course instead of the Offering to curve it on its own. With `--cutoff`, an AUC at or above it scores at least 25 before the Format penalty. With `--no-penalty`, the Format penalty is waived: each file's penalty stays recorded, but no points come off.
 
 <details>
 <summary>The Feedback file format</summary>

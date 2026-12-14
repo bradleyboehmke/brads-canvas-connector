@@ -265,7 +265,7 @@ class PlannedGrade:
 
     grade: Grade
     old_score: float | None
-    released: bool  # students can already see the grade in Canvas
+    released: bool  # posted: students see the grade in Canvas, or will the moment it has one
     changed: bool
     adds_comment: bool
     earlier_comments: int  # comments already on the submission, which a new comment doesn't replace
@@ -362,7 +362,7 @@ def plan_grade(grade: Grade, raw: dict[str, Any]) -> PlannedGrade:
     return PlannedGrade(
         grade=grade,
         old_score=_score_or_none(old_score),
-        released=raw.get("posted_at") is not None and old_score is not None,
+        released=raw.get("posted_at") is not None,  # posted: any score shows at once, even a first one
         changed=_score_or_none(old_score) != grade.score or rubric_changed or adds_comment,
         adds_comment=adds_comment,
         earlier_comments=len(earlier),

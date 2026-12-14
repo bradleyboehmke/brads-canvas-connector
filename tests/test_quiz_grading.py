@@ -274,6 +274,20 @@ def test_a_change_to_a_released_quiz_grade_is_confirmed_on_its_own_and_skipped_w
     assert "Skipped Quinn, Avery's Released grade" in result.stdout
 
 
+def test_a_posted_quiz_submission_with_no_score_yet_counts_as_released(grading: FakeCanvas, data_dir: Path) -> None:
+    # Posted when submitted, under automatic posting, and still pending review: any score
+    # uploaded to it shows at once, so --yes must skip it like any grade the student can see.
+    avery, jordan, riley = grading.routes["/courses/102/assignments/5005/submissions"]
+    grading.routes["/courses/102/assignments/5005/submissions"] = [
+        {**avery, "posted_at": "2026-12-01T12:00:00Z", "score": None}, jordan, riley]
+    dry = run(grading, data_dir, "upload", "bana4080-002", "Final Project Quiz", "--dry-run")
+    assert "Quinn, Avery (Released)" in dry.stdout
+    result = run(grading, data_dir, "upload", "bana4080-002", "Final Project Quiz", "--yes")
+    assert result.exit_code == 0, result.output
+    assert list(sent(grading)) == ["/courses/102/quizzes/6001/submissions/7012"]
+    assert "Skipped Quinn, Avery's Released grade" in result.stdout
+
+
 def fudge(points: str, notes: str = "Notebook check: no Part 3.") -> str:
     return f"## Fudge points: {points}\n\n### Notes for Brad\n\n{notes}\n"
 

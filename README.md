@@ -214,7 +214,7 @@ To take points off the quiz's total, such as a notebook deduction, end the file 
 ```bash
 canvas upload bana4080-001 "Lab 1" --dry-run    # every score and comment, sends nothing
 canvas upload bana4080-001 "Lab 1"              # Draft grades, after you confirm
-canvas release-grades bana4080-001 "Lab 1"      # students see their grades, after you confirm
+canvas release-grades bana4080-001 "Lab 1"      # students see their grades, after you confirm; names any it would leave hidden and reports who can see theirs afterward
 ```
 
 `upload` checks every Feedback file first and sends nothing if any has a problem. Grades go up as Drafts, and running it again sends only what changed. A change to a grade students can already see needs its own confirmation, even with `--yes`. An edited Overall Feedback goes up as a new comment; delete the old one in SpeedGrader before you Release if you like.

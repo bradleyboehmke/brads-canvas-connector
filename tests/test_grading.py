@@ -401,11 +401,28 @@ def test_an_assignment_that_already_hides_grades_is_left_as_it_is(grading: FakeC
 # --- release-grades ----------------------------------------------------------
 
 
+def posting(subs: list[dict[str, Any]], leave_hidden: tuple[int, ...] = ()) -> Any:
+    """A GraphQL stub whose postAssignmentGrades posts each graded submission, as
+    Canvas's gradedOnly release does, except any user in leave_hidden."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        if b"postAssignmentGrades" in request.content:
+            for s in subs:
+                if s.get("workflow_state") == "graded" and s["user_id"] not in leave_hidden:
+                    s["posted_at"] = "2026-12-14T12:00:00Z"
+            return httpx.Response(200, json={"data": {"postAssignmentGrades": {
+                "progress": {"_id": "77", "state": "queued"}, "errors": None}}})
+        return httpx.Response(200, json={"data": {"ok": True}})
+    return handler
+
+
 @pytest.fixture
 def draft_grades(grading: FakeCanvas) -> FakeCanvas:
     subs = graded(17.5, False, AVERY_IN_CANVAS, [AVERY_COMMENT])
+    subs[0] = {**subs[0], "workflow_state": "graded"}
     subs[1] = {**subs[1], "score": 12.0, "posted_at": None}
     grading.routes["/courses/102/assignments/5001/submissions"] = subs
+    grading.routes["POST /api/graphql"] = posting(subs)
+    grading.routes["/progress/77"] = {"id": 77, "workflow_state": "completed"}
     return grading
 
 
@@ -415,7 +432,7 @@ def test_release_grades_names_the_course_and_how_many_students_will_see_them(
     result = run(draft_grades, data_dir, "release-grades", "bana4080-002", "Lab 1", answer="y\n")
     assert result.exit_code == 0, result.output
     assert "Release grades for Lab 1: Exploring Data in bana4080-002-full? 2 students will see their grade" in result.stdout
-    (_, path, body), = sent(draft_grades)
+    (_, path, body), = [s for s in sent(draft_grades) if s[0] == "POST"]
     assert path == "/api/graphql"
     assert "postAssignmentGrades" in body["query"]
     assert body["variables"] == {"assignmentId": "5001"}
@@ -426,9 +443,54 @@ def test_release_grades_with_yes_releases_without_asking(draft_grades: FakeCanva
     result = run(draft_grades, data_dir, "release-grades", "bana4080-002", "Lab 1", "--yes")
     assert result.exit_code == 0, result.output
     assert "?" not in result.stdout
-    (_, _, body), = sent(draft_grades)
+    (_, _, body), = [s for s in sent(draft_grades) if s[0] == "POST"]
     assert "postAssignmentGrades" in body["query"]
-    assert "Released grades for Lab 1: Exploring Data in bana4080-002-full to 2 students." in result.stdout
+    assert "Released grades for Lab 1: Exploring Data in bana4080-002-full: 2 students can now see their grade." in result.stdout
+
+
+def test_release_leaves_out_a_scored_submission_canvas_has_not_marked_graded(
+    draft_grades: FakeCanvas, data_dir: Path
+) -> None:
+    # A quiz pending review (a question still unscored) has a score but won't post with gradedOnly.
+    subs = draft_grades.routes["/courses/102/assignments/5001/submissions"]
+    subs[1]["workflow_state"] = "pending_review"
+    dry = run(draft_grades, data_dir, "release-grades", "bana4080-002", "Lab 1", "--dry-run")
+    assert "1 student would see their grade" in dry.stdout
+    assert "1 more has a score but isn't marked graded in Canvas, so a Release leaves it hidden: Ellis, Jordan" in dry.stdout
+    result = run(draft_grades, data_dir, "release-grades", "bana4080-002", "Lab 1", "--yes")
+    assert result.exit_code == 0, result.output
+    assert "1 student can now see their grade" in result.stdout
+
+
+def test_release_with_only_unreleasable_grades_sends_nothing_and_names_them(
+    draft_grades: FakeCanvas, data_dir: Path
+) -> None:
+    for s in draft_grades.routes["/courses/102/assignments/5001/submissions"]:
+        s["workflow_state"] = "pending_review"
+    result = run(draft_grades, data_dir, "release-grades", "bana4080-002", "Lab 1", "--yes")
+    assert result.exit_code == 0, result.output
+    assert draft_grades.writes() == []
+    assert "No Draft grades Canvas will release" in result.stdout
+    assert "Ellis, Jordan" in result.stdout and "Quinn, Avery" in result.stdout
+
+
+def test_release_waits_for_canvas_and_names_anyone_still_hidden(draft_grades: FakeCanvas, data_dir: Path) -> None:
+    subs = draft_grades.routes["/courses/102/assignments/5001/submissions"]
+    draft_grades.routes["POST /api/graphql"] = posting(subs, leave_hidden=(12,))
+    states = iter(["queued", "running", "completed"])
+    draft_grades.routes["/progress/77"] = lambda _: httpx.Response(200, json={"workflow_state": next(states)})
+    result = run(draft_grades, data_dir, "release-grades", "bana4080-002", "Lab 1", "--yes")
+    assert result.exit_code == 0, result.output
+    assert draft_grades.paths().count("/progress/77") == 3
+    assert "1 student can now see their grade" in result.stdout
+    assert "1 student still can't see theirs: Ellis, Jordan" in result.stdout
+
+
+def test_a_failed_release_says_so(draft_grades: FakeCanvas, data_dir: Path) -> None:
+    draft_grades.routes["/progress/77"] = {"workflow_state": "failed"}
+    result = run(draft_grades, data_dir, "release-grades", "bana4080-002", "Lab 1", "--yes")
+    assert result.exit_code != 0
+    assert "Canvas couldn't finish releasing" in result.output
 
 
 def test_declining_release_sends_nothing(draft_grades: FakeCanvas, data_dir: Path) -> None:

@@ -20,12 +20,14 @@ from canvas_connector.courses import Course, CourseCatalog
 from canvas_connector.gradebook import download_gradebook, plan_score_upload
 from canvas_connector.grading import (
     PlannedGrade,
-    draft_grade_count,
     feedback_folder,
     format_score,
     keep_grades_as_drafts,
     plan_feedback_upload,
+    RELEASE_DONE,
+    RELEASE_FAILED,
     release_grades,
+    release_plan,
     send_comment,
     send_grade,
     split_header,
@@ -743,22 +745,55 @@ def curve_command(
 def release_grades_command(
     context: CommandContext, course: str, assignment: str, term: str | None, dry_run: bool, yes: bool
 ) -> None:
-    """Release an assignment's Draft grades, so every student sees theirs at once."""
+    """Release an assignment's Draft grades, so every student sees theirs at once.
+
+    Canvas releases only submissions it marks graded: a quiz with any question
+    still unscored, even a 0-point upload question, stays pending review and
+    hidden. Those are named before anything is released. Afterward, it waits
+    for Canvas to finish and reports who can actually see their grade.
+    """
     found_course = context.catalog.resolve_one(course, term)
     found_assignment = find_assignment(context.client, found_course, assignment)
-    drafts = draft_grade_count(context.client, found_course, found_assignment)
+    plan = release_plan(context.client, found_course, found_assignment)
     where = f"{found_assignment.name} in {found_course.qualified_name}"
-    if not drafts:
-        click.echo(f"No Draft grades to Release for {where}.")
+    if not plan.ready:
+        click.echo(f"No Draft grades {'Canvas will release' if plan.waiting else 'to Release'} for {where}.")
+        _echo_waiting(plan.waiting, more=False)
         return
+    _echo_waiting(plan.waiting, more=True)
     if dry_run:
-        click.echo(f"Dry run: releasing {where}, {plural(drafts, 'student')} would see their grade. Nothing released.")
+        click.echo(f"Dry run: releasing {where}, {plural(len(plan.ready), 'student')} would see their grade. "
+                   "Nothing released.")
         return
-    if not yes and not click.confirm(f"Release grades for {where}? {plural(drafts, 'student')} will see their grade"):
+    if not yes and not click.confirm(
+        f"Release grades for {where}? {plural(len(plan.ready), 'student')} will see their grade"
+    ):
         click.echo("Nothing released.")
         return
-    release_grades(context.client, found_assignment)
-    click.echo(f"Released grades for {where} to {plural(drafts, 'student')}.")
+    state = release_grades(context.client, found_assignment)
+    if state == RELEASE_FAILED:
+        raise click.ClickException(f"Canvas couldn't finish releasing grades for {where}. Check the assignment in Canvas.")
+    after = release_plan(context.client, found_course, found_assignment)
+    still = [name for name in plan.ready if name in after.ready]
+    shown = len(plan.ready) - len(still)
+    click.echo(f"Released grades for {where}: {plural(shown, 'student')} can now see their grade.")
+    if state != RELEASE_DONE:
+        click.echo(f"Canvas is still releasing. Run `canvas release-grades {found_course.short_name} "
+                   f"{found_assignment.id} --dry-run` in a few minutes to see who's left.")
+    elif still:
+        click.echo(f"{plural(len(still), 'student')} still can't see theirs: {'; '.join(still)}")
+
+
+def _echo_waiting(names: list[str], more: bool) -> None:
+    """Name the students with a score that a Release would leave hidden."""
+    if not names:
+        return
+    who = f"{len(names)} more {'has' if len(names) == 1 else 'have'}" if more else (
+        f"{plural(len(names), 'student')} {'has' if len(names) == 1 else 'have'}")
+    it = "it" if len(names) == 1 else "them"
+    click.echo(f"{who} a score but {'isn' if len(names) == 1 else 'aren'}'t marked graded in Canvas, so a Release "
+               f"leaves {it} hidden: {'; '.join(names)}. On a quiz, give every question a score, even a 0-point "
+               "upload question, and upload again.")
 
 
 @cli.command()

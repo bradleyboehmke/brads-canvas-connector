@@ -412,18 +412,50 @@ def keep_grades_as_drafts(client: CanvasClient, assignment: Assignment) -> None:
         _mutate(client, "setAssignmentPostPolicy", _SET_POST_POLICY, assignment.id, postManually=True)
 
 
-def draft_grade_count(client: CanvasClient, course: Course, assignment: Assignment) -> int:
-    """How many students have a Draft grade: what a Release shows them."""
-    return sum(
-        1
-        for r in current_submissions(client, course, assignment).values()
-        if r.get("score") is not None and r.get("posted_at") is None
-    )
+@dataclass(frozen=True)
+class ReleasePlan:
+    """The students with a Draft grade (a score nobody can see yet), by name."""
+
+    ready: list[str]  # marked graded in Canvas: a Release shows them
+    waiting: list[str]  # not marked graded, such as a quiz pending review: a Release leaves them hidden
 
 
-def release_grades(client: CanvasClient, assignment: Assignment) -> None:
-    """Release every Draft grade on the assignment, so students see them."""
-    _mutate(client, "postAssignmentGrades", _POST_GRADES, assignment.id)
+def release_plan(client: CanvasClient, course: Course, assignment: Assignment) -> ReleasePlan:
+    """Who a Release would show, and who has a score that it would still leave
+    hidden. Canvas releases only submissions it marks graded; a quiz with any
+    question unscored, even a 0-point upload question, stays pending review."""
+    raw = client.get_all(f"/courses/{course.id}/assignments/{assignment.id}/submissions", {"include[]": ["user"]})
+    ready: list[str] = []
+    waiting: list[str] = []
+    for r in raw:
+        if r.get("score") is None or r.get("posted_at") is not None:
+            continue
+        user = r.get("user") or {}
+        name = user.get("sortable_name") or user.get("name") or str(r["user_id"])
+        (ready if r.get("workflow_state") == "graded" else waiting).append(name)
+    return ReleasePlan(sorted(ready), sorted(waiting))
+
+
+RELEASE_DONE = "completed"
+RELEASE_FAILED = "failed"
+
+
+def release_grades(client: CanvasClient, assignment: Assignment, polls: int = 60, every: float = 2.0) -> str:
+    """Release every graded Draft on the assignment, then wait for Canvas's
+    background job. Returns its last state: completed, failed, or still
+    queued or running if it outlasts the wait."""
+    data = _mutate(client, "postAssignmentGrades", _POST_GRADES, assignment.id)
+    progress = (data.get("postAssignmentGrades") or {}).get("progress") or {}
+    if not progress.get("_id"):
+        return RELEASE_DONE
+    state = str(progress.get("state") or "queued")
+    for attempt in range(polls):
+        state = str(client.get(f"/progress/{progress['_id']}").get("workflow_state") or state)
+        if state in (RELEASE_DONE, RELEASE_FAILED):
+            break
+        if attempt < polls - 1:
+            client.pause(every)
+    return state
 
 
 def send_grade(client: CanvasClient, course: Course, assignment: Assignment, planned: PlannedGrade) -> None:
@@ -447,8 +479,9 @@ def send_comment(client: CanvasClient, course: Course, assignment: Assignment, u
     )
 
 
-def _mutate(client: CanvasClient, name: str, query: str, assignment_id: int, **variables: Any) -> None:
+def _mutate(client: CanvasClient, name: str, query: str, assignment_id: int, **variables: Any) -> dict[str, Any]:
     data = client.graphql(query, {"assignmentId": str(assignment_id), **variables})
     errors = (data.get(name) or {}).get("errors")
     if errors:
         raise CanvasError(f"Canvas refused {name}: {error_messages(errors)}")
+    return data

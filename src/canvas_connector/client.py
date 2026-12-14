@@ -71,6 +71,10 @@ class CanvasClient:
         """GET one resource and return its JSON."""
         return self._request("GET", path, params=params).json()
 
+    def pause(self, seconds: float) -> None:
+        """Wait, as between polls of a Canvas background job."""
+        self._sleep(seconds)
+
     def post(self, path: str, body: Mapping[str, Any]) -> Any:
         """POST a JSON body and return Canvas's JSON reply."""
         return self._request("POST", path, body=body).json()

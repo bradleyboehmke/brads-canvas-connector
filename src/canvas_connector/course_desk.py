@@ -15,7 +15,7 @@ from canvas_connector.client import CanvasClient, CanvasNotFound
 from canvas_connector.submissions import DATA_DIR_VAR, student_data_folder
 
 DESK_FOLDER = "course-desk"
-KINDS = ("digest", "week")
+KINDS = ("digest", "week", "upload-check")
 
 
 @dataclass(frozen=True)

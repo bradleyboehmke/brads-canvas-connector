@@ -39,6 +39,8 @@ from canvas_connector import digest_memory as dg_memory
 from canvas_connector import digest_sources as dg_sources
 from canvas_connector import notebooks as nb
 from canvas_connector import todos as td
+from canvas_connector import upload_check as uc
+from canvas_connector import upload_check_sources as uc_sources
 from canvas_connector import week as wk
 from canvas_connector import week_sources as wk_sources
 from canvas_connector import predictions as pr
@@ -1331,6 +1333,69 @@ def week(context: CommandContext, course_names: tuple[str, ...], term: str | Non
     echo_saved(saved)
     if partial:
         click.echo("Partial run (--course, --term or --week): saved under its own name.")
+
+
+@cli.command("upload-check")
+@click.option("--course", "course_names", multiple=True, metavar="NAME", help="Only this Course or Offering (repeatable).")
+@term_option
+@click.option("--quiz", metavar="QUIZ", help="Only this quiz: its Canvas quiz or assignment id, or part of its title.")
+@click.option("--apply", "apply_changes", is_flag=True, help="Write the scores and comments. Without it, nothing is written.")
+@json_option
+@pass_context
+def upload_check(
+    context: CommandContext, course_names: tuple[str, ...], term: str | None, quiz: str | None, apply_changes: bool,
+    as_json: bool,
+) -> None:
+    """The Upload check: score each due homework quiz's notebook upload
+    questions. A notebook with a code cell earns the points; a wrong file gets a zero
+    and a comment asking for the .ipynb within the 7-day Fix window; no file
+    gets a zero. Unchanged starters and identical notebooks are held for you.
+    Questions that already have a score are never changed. Previews by
+    default; --apply writes. The report goes to course-desk/upload-check/."""
+    now = context.now
+    partial = bool(course_names or term or quiz)
+    if course_names:
+        courses = unique_courses(c for name in course_names for c in context.catalog.resolve(name, term))
+    else:
+        courses = context.catalog.active(now, term)
+    me = int(context.client.get("/users/self")["id"])
+    repos = uc_sources.repos_folder(os.environ)
+    quizzes: list[uc.QuizRun] = []
+    failed: list[tuple[Course, str]] = []
+    for c in courses:
+        try:
+            quizzes += uc_sources.gather_course(context.client, c, me, now, repos, quiz)
+        except CanvasError as exc:
+            failed.append((c, str(exc)))
+    check = uc.plan_check(quizzes, me, now, failed, courses)
+    name = uc.report_name(now, partial)
+    logs: list[Path] = []
+    if apply_changes:
+        uc_sources.apply_check(context.client, check)
+        logs = uc_sources.log_changes(os.environ, check, f"{desk_store.DESK_FOLDER}/upload-check/{name}")
+    saved = desk_store.save_report(context.client, os.environ, "upload-check", name, uc.render_markdown(check, apply_changes))
+    if as_json:
+        click.echo(uc.render_json(check, apply_changes, saved.canvas_path, saved.local, partial))
+        return
+    for kind, (title, _each) in uc.LABELS.items():
+        count = sum(1 for o in check.outcomes if o.kind == kind)
+        if count:
+            click.echo(f"{title}: {count}")
+    if not check.outcomes:
+        click.echo("No upload questions to score.")
+    for c, error in failed:
+        click.echo(f"Not checked: {c.short_name}: {error}")
+    for problem in check.write_errors:
+        click.echo(f"Write failed: {problem}")
+    echo_saved(saved)
+    for log in logs:
+        click.echo(f"Change log: {log}")
+    if apply_changes and not logs and any(o.score is not None or o.comment for o in check.outcomes):
+        click.echo("No change log written: CANVAS_DATA_DIR is not set.")
+    if not apply_changes:
+        click.echo("Preview only: nothing was written. Run again with --apply to write it.")
+    if partial:
+        click.echo("Partial run (--course, --term or --quiz): saved under its own name.")
 
 
 @cli.group()

@@ -47,6 +47,7 @@ def fake_canvas(memory: bytes | None = None) -> FakeCanvas:
         "POST /files/abc": lambda r: httpx.Response(201, json={"id": 9}),
         "POST /api/graphql": {"data": {"course": {"submissionsConnection": {
             "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}},
+        "/users/self/folders/by_path/course-desk/digest": [{"id": 1}, {"id": 40}, {"id": 41}],
         **course_routes(1932720),
         **course_routes(1932740),
     }
@@ -57,9 +58,9 @@ def fake_canvas(memory: bytes | None = None) -> FakeCanvas:
     return FakeCanvas(routes)
 
 
-def digest(fake: FakeCanvas, data_dir: Path, *args: str) -> Result:
+def digest(fake: FakeCanvas, data_dir: Path | None, *args: str) -> Result:
     return CliRunner().invoke(cli, ["digest", *args], obj={"client": fake.client(), "now": NOW},
-                              env={"CANVAS_DATA_DIR": str(data_dir)})
+                              env={"CANVAS_DATA_DIR": str(data_dir) if data_dir else None})
 
 
 def writes(fake: FakeCanvas) -> list[httpx.Request]:
@@ -72,30 +73,54 @@ def uploads(fake: FakeCanvas) -> list[httpx.Request]:
     return [r for r in fake.requests if r.url.host == "uploads.example.com"]
 
 
+def saved(fake: FakeCanvas) -> dict[str, tuple[Any, bytes]]:
+    """Files sent to Brad's own Canvas files: name -> (parent folder id, bytes sent)."""
+    tickets = [json.loads(r.content) for r in fake.requests if r.method == "POST" and r.url.path.endswith("/users/self/files")]
+    return {t["name"]: (t["parent_folder_id"], u.content) for t, u in zip(tickets, uploads(fake))}
+
+
 def uploaded_memory(fake: FakeCanvas) -> dict[str, Any]:
-    body = uploads(fake)[-1].content
+    body = saved(fake)["digest-state.json"][1]
     start = body.rindex(b"{", 0, body.index(b'"version"'))
     return dict(json.loads(body[start: body.rindex(b"}") + 1]))
 
 
-def test_a_full_run_writes_the_report_and_saves_the_memory(tmp_path: Path) -> None:
+def test_a_full_run_saves_the_report_to_canvas_and_a_local_copy(tmp_path: Path) -> None:
     fake = fake_canvas()
     result = digest(fake, tmp_path)
     assert result.exit_code == 0, result.output
+    folder, sent = saved(fake)["2027-01-13.md"]
+    assert b"Where is lab 2?" in sent and folder == 41
     report = (tmp_path / "digest" / "2027-01-13.md").read_text()
     assert "Where is lab 2?" in report and "### bana4080-002" in report
-    assert "New discussions: 2" in result.output and str(tmp_path / "digest" / "2027-01-13.md") in result.output
-    assert len(uploads(fake)) == 1
+    assert "New discussions: 2" in result.output and "course-desk/digest/2027-01-13.md" in result.output
+    assert str(tmp_path / "digest" / "2027-01-13.md") in result.output
     assert uploaded_memory(fake)["last_full_run"] == NOW.isoformat()
 
 
-def test_a_partial_run_does_not_save_the_memory(tmp_path: Path) -> None:
+def test_the_report_folder_is_made_inside_course_desk_when_missing(tmp_path: Path) -> None:
+    fake = fake_canvas()
+    del fake.routes["/users/self/folders/by_path/course-desk/digest"]
+    digest(fake, tmp_path)
+    made = [json.loads(r.content) for r in fake.requests if r.method == "POST" and r.url.path.endswith("/users/self/folders")]
+    assert {"name": "digest", "parent_folder_path": "course-desk"} in made
+
+
+def test_without_canvas_data_dir_the_report_is_only_in_canvas(tmp_path: Path) -> None:
+    fake = fake_canvas()
+    result = digest(fake, None)
+    assert result.exit_code == 0, result.output
+    assert "2027-01-13.md" in saved(fake) and "course-desk/digest/2027-01-13.md" in result.output
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_partial_run_saves_a_partial_report_but_not_the_memory(tmp_path: Path) -> None:
     fake = fake_canvas()
     result = digest(fake, tmp_path, "--course", "bana4080-001")
     assert result.exit_code == 0, result.output
     assert (tmp_path / "digest" / "2027-01-13-partial.md").exists()
     assert not (tmp_path / "digest" / "2027-01-13.md").exists()
-    assert uploads(fake) == [] and writes(fake) == []
+    assert list(saved(fake)) == ["2027-01-13-partial.md"]
 
 
 def test_the_only_writes_are_to_brads_own_files(tmp_path: Path) -> None:
@@ -144,8 +169,17 @@ def test_a_canvas_failure_saves_no_memory(tmp_path: Path) -> None:
     assert uploads(fake) == []
 
 
+def test_a_report_saved_twice_the_same_day_overwrites(tmp_path: Path) -> None:
+    fake = fake_canvas()
+    digest(fake, tmp_path)
+    ticket = next(json.loads(r.content) for r in fake.requests if r.url.path.endswith("/users/self/files"))
+    assert ticket["on_duplicate"] == "overwrite"
+
+
 def test_json_names_the_report_and_whether_the_run_was_partial(tmp_path: Path) -> None:
     full = json.loads(digest(fake_canvas(), tmp_path, "--json").output)
-    assert full["report"] == str(tmp_path / "digest" / "2027-01-13.md") and full["partial"] is False
-    part = json.loads(digest(fake_canvas(), tmp_path, "--json", "--course", "bana4080-001").output)
-    assert part["report"] == str(tmp_path / "digest" / "2027-01-13-partial.md") and part["partial"] is True
+    assert full["report"] == "course-desk/digest/2027-01-13.md" and full["partial"] is False
+    assert full["local"] == str(tmp_path / "digest" / "2027-01-13.md")
+    part = json.loads(digest(fake_canvas(), None, "--json", "--course", "bana4080-001").output)
+    assert part["report"] == "course-desk/digest/2027-01-13-partial.md" and part["partial"] is True
+    assert part["local"] is None

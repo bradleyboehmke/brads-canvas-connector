@@ -106,6 +106,18 @@ _Avoid_: Daily summary, briefing, report (alone)
 The people enrolled as Teacher or TA in a Course. Their posts and comments are never Digest items, and their replies are what mark an Open Forum post answered.
 _Avoid_: Instructors, admins
 
+**Week ahead**:
+The Monday report for the calendar week (Monday through Sunday, Eastern) across every active Course: what's due and which announcements post, the grading backlog, peer reviews students still owe, what's hidden from students but due, where the Courses of an Offering are out of step, last week's missing work, unanswered Open Forum posts and old unread messages, and Brad's To-dos.
+_Avoid_: Weekly summary (Grading summary is something else), weekly digest
+
+**Grading backlog**:
+Submissions past their due date that still need a score from Staff, including quizzes with Hand-graded questions, plus scores given but not yet Released.
+_Avoid_: Ungraded queue, to-grade list
+
+**To-do**:
+A dated reminder Brad sets for himself, optionally tied to a Course, kept as a Canvas planner note that students never see (e.g., "Place unassigned students in teams", Feb 8).
+_Avoid_: Task, reminder, note
+
 **Memory file**:
 The Digest's small private record (`course-desk/digest-state.json` in Brad's personal Canvas files): when the last full run happened, each Course's student list, and the Open Forum posts Brad cleared. Never in a Course's Files.
 _Avoid_: State file, cache

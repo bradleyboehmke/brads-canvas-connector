@@ -33,6 +33,7 @@ from canvas_connector.grading import (
     split_header,
     write_blank_feedback,
 )
+from canvas_connector import course_desk as desk
 from canvas_connector import digest as dg
 from canvas_connector import digest_memory as dg_memory
 from canvas_connector import digest_sources as dg_sources
@@ -1235,7 +1236,8 @@ def digest(
     """What came in since the last digest, from every active Course: inbox,
     Open Forum, other discussions, submission comments, tomorrow's
     announcements and roster changes. Reads Canvas without marking anything
-    read; the report goes to $CANVAS_DATA_DIR/digest/."""
+    read; the report goes to course-desk/digest/ in your Canvas files, with a
+    copy in $CANVAS_DATA_DIR/digest/ when that is set."""
     if ctx.invoked_subcommand is not None:
         return
     context: CommandContext = ctx.obj
@@ -1249,18 +1251,15 @@ def digest(
     start = dg.window_start(memory, dg.parse_since(since, now) if since else None, now)
     me = int(context.client.get("/users/self")["id"])
     found = dg.build_digest(context.client, courses, memory, start, now, me)
-    folder = student_data_folder(os.environ) / "digest"
-    folder.mkdir(parents=True, exist_ok=True)
-    path = dg.report_path(folder, now, partial)
-    path.write_text(dg.render_markdown(found))
+    saved = desk.save_report(context.client, os.environ, "digest", dg.report_name(now, partial), dg.render_markdown(found))
     if not partial:
         dg_memory.save_memory(context.client, dg.remember(memory, found, now))
     if as_json:
-        click.echo(dg.render_json(found, path, partial))
+        click.echo(dg.render_json(found, saved.canvas_path, partial, saved.local))
         return
     for kinds, heading, _prefix in dg.SECTIONS:
         click.echo(f"{heading}: {sum(1 for i in found.items if i.kind in kinds)}")
-    click.echo(f"Report: {path}")
+    echo_saved(saved)
     if partial:
         click.echo("Partial run (--since, --course or --term): the digest's memory was not updated.")
 
@@ -1290,6 +1289,12 @@ def digest_clear(context: CommandContext, entry_ids: tuple[int, ...]) -> None:
     dg_memory.save_memory(context.client, memory)
     for eid in entry_ids:
         click.echo(f"Cleared {eid} in {owner[eid].short_name}.")
+
+
+def echo_saved(saved: desk.SavedReport) -> None:
+    click.echo(f"Report: {saved.canvas_path} (in your Canvas files)")
+    if saved.local is not None:
+        click.echo(f"Local copy: {saved.local}")
 
 
 def unique_courses(courses: Any) -> list[Course]:

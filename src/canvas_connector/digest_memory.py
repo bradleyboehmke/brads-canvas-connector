@@ -9,9 +9,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from canvas_connector.client import CanvasClient, CanvasNotFound
+from canvas_connector.client import CanvasClient
+from canvas_connector.course_desk import DESK_FOLDER, find_file, folder_id, upload
 
-MEMORY_FOLDER = "course-desk"
+MEMORY_FOLDER = DESK_FOLDER
 MEMORY_FILE = "digest-state.json"
 MEMORY_PATH = f"{MEMORY_FOLDER}/{MEMORY_FILE}"
 
@@ -38,10 +39,10 @@ class Memory:
 
 def load_memory(client: CanvasClient) -> Memory:
     """The memory, or an empty one if the folder or file isn't there yet."""
-    folder_id = _folder_id(client)
-    if folder_id is None:
+    folder = folder_id(client, MEMORY_FOLDER)
+    if folder is None:
         return Memory()
-    file = _find_file(client, folder_id)
+    file = find_file(client, folder, MEMORY_FILE)
     if file is None:
         return Memory()
     raw = client.download(str(file["url"]))
@@ -55,24 +56,7 @@ def load_memory(client: CanvasClient) -> Memory:
 
 
 def save_memory(client: CanvasClient, memory: Memory) -> None:
-    folder_id = _folder_id(client)
-    if folder_id is None:
-        folder_id = int(client.post("/users/self/folders", {"name": MEMORY_FOLDER, "parent_folder_path": "/"})["id"])
-    data = json.dumps(_to_json(memory), indent=1).encode()
-    client.send_file("/users/self/files", MEMORY_FILE, data, "application/json", folder_id, on_duplicate="overwrite")
-
-
-def _folder_id(client: CanvasClient) -> int | None:
-    try:
-        folders = client.get(f"/users/self/folders/by_path/{MEMORY_FOLDER}")
-    except CanvasNotFound:
-        return None
-    return int(folders[-1]["id"]) if folders else None
-
-
-def _find_file(client: CanvasClient, folder_id: int) -> dict[str, Any] | None:
-    files = client.get_all(f"/folders/{folder_id}/files")
-    return next((f for f in files if f.get("display_name") == MEMORY_FILE), None)
+    upload(client, MEMORY_FOLDER, MEMORY_FILE, json.dumps(_to_json(memory), indent=1).encode(), "application/json")
 
 
 def _time(value: Any) -> datetime | None:

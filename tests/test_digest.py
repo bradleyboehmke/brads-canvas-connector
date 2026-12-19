@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from canvas_connector.courses import Course
-from canvas_connector.digest import Digest, parse_since, remember, render_json, render_markdown, report_path, window_start
+from canvas_connector.digest import Digest, parse_since, remember, render_json, render_markdown, report_name, window_start
 from canvas_connector.digest_memory import CourseMemory, Memory
 from canvas_connector.digest_sources import Item
 from canvas_connector.roster import Student
@@ -124,10 +124,10 @@ def test_json_ids_match_the_markdown_ids() -> None:
     assert unanswered["entry_id"] == 100 and unanswered["course"] == "bana4080-001-full"
 
 
-def test_partial_runs_write_a_separate_file(tmp_path: Path) -> None:
+def test_partial_runs_write_a_separate_file() -> None:
     late = datetime(2027, 1, 14, 3, 0, tzinfo=UTC)  # still Jan 13 in Eastern time
-    assert report_path(tmp_path, late, partial=False) == tmp_path / "2027-01-13.md"
-    assert report_path(tmp_path, late, partial=True) == tmp_path / "2027-01-13-partial.md"
+    assert report_name(late, partial=False) == "2027-01-13.md"
+    assert report_name(late, partial=True) == "2027-01-13-partial.md"
 
 
 def test_inbox_notes_are_shown_once_in_parentheses() -> None:

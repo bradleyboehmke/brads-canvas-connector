@@ -120,9 +120,9 @@ def remember(memory: Memory, digest: Digest, now: datetime) -> Memory:
     return Memory(last_full_run=now, window_start=digest.start, courses=courses)
 
 
-def report_path(folder: Path, now: datetime, partial: bool) -> Path:
+def report_name(now: datetime, partial: bool) -> str:
     day = _eastern_day(now).isoformat()
-    return folder / (f"{day}-partial.md" if partial else f"{day}.md")
+    return f"{day}-partial.md" if partial else f"{day}.md"
 
 
 # --- Rendering ---
@@ -219,7 +219,7 @@ def render_markdown(digest: Digest) -> str:
     return "\n".join(out).rstrip() + "\n"
 
 
-def render_json(digest: Digest, report: Path | None = None, partial: bool = False) -> str:
+def render_json(digest: Digest, report: str | None = None, partial: bool = False, local: Path | None = None) -> str:
     items = [
         {
             "id": sid, "kind": i.kind, "course": i.course.qualified_name if i.course else None,
@@ -231,7 +231,8 @@ def render_json(digest: Digest, report: Path | None = None, partial: bool = Fals
         for sid, i in numbered
     ]
     return json.dumps({
-        "report": str(report) if report else None,
+        "report": report,
+        "local": str(local) if local else None,
         "partial": partial,
         "start": digest.start.isoformat(),
         "end": digest.end.isoformat(),

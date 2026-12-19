@@ -76,6 +76,7 @@ def test_an_item_already_due_is_marked_passed() -> None:
 
 POSTED = [Posting("Week 2: Logistic regression", et(1, 11, 9), "https://c/ann/1"),
           Posting("Week 3: Decision trees", et(1, 18, 9), "https://c/ann/2")]
+HW = Work(1, "Homework 2", et(1, 13, 23, 59), "https://c/a/1")  # something due, so the Course has started
 
 
 def test_due_dates_that_differ_anywhere_in_the_term_need_a_fix() -> None:
@@ -115,13 +116,13 @@ def test_a_hidden_item_due_another_week_is_left_alone() -> None:
 
 
 def test_a_week_with_no_announcement_is_a_gap() -> None:
-    fix = section(report(CourseWeek(C1, [], [POSTED[0]]), CourseWeek(C2, [], [POSTED[0]])), "Needs a fix")
+    fix = section(report(CourseWeek(C1, [HW], [POSTED[0]]), CourseWeek(C2, [HW], [POSTED[0]])), "Needs a fix")
     assert "- No announcement posts next week, Mon Jan 18 to Sun Jan 24 (both)" in fix
     assert "this week" not in fix
 
 
 def test_an_announcement_gap_this_week_in_one_course() -> None:
-    fix = section(report(CourseWeek(C1, [], POSTED), CourseWeek(C2, [], [POSTED[1]])), "Needs a fix")
+    fix = section(report(CourseWeek(C1, [HW], POSTED), CourseWeek(C2, [HW], [POSTED[1]])), "Needs a fix")
     assert "- No announcement posts this week, Mon Jan 11 to Sun Jan 17: 002" in fix
 
 
@@ -230,7 +231,7 @@ def test_the_header_names_the_week_and_the_courses() -> None:
 
 
 def test_json_carries_the_sections_gaps_and_report() -> None:
-    week = build_week([CourseWeek(C1, [], [POSTED[0]])], [], [], START, NOW)
+    week = build_week([CourseWeek(C1, [HW], [POSTED[0]])], [], [], START, NOW)
     data = json.loads(render_json(week, "course-desk/week/2027-01-11.md", None, partial=True))
     assert data["report"] == "course-desk/week/2027-01-11.md" and data["partial"] is True and data["local"] is None
     assert data["week_start"] == "2027-01-11" and data["courses"] == ["bana4080-001-full"]
@@ -241,3 +242,11 @@ def test_json_carries_the_sections_gaps_and_report() -> None:
 def test_the_report_is_named_for_the_weeks_monday() -> None:
     assert report_name(START, partial=False) == "2027-01-11.md"
     assert report_name(START, partial=True) == "2027-01-11-partial.md"
+
+
+def test_a_course_that_has_not_started_has_no_announcement_gap() -> None:
+    later = Course(1912480, "(27SS-2nd) MACHINE LEARNING DESIGN (001)", "2271-1_22BANA7075001", True,
+                   term="27SS", part_of_term="2nd", offering="bana7075", section="001")
+    fix = section(report(CourseWeek(later, [work("Lab 1", et(3, 21, 23, 59))]), CourseWeek(C1, [work("Lab 1", et(1, 24, 23, 59))])), "Needs a fix")
+    assert "bana7075" not in fix
+    assert "- No announcement posts this week, Mon Jan 11 to Sun Jan 17" in fix

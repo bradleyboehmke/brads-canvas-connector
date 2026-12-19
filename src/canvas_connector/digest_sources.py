@@ -173,15 +173,34 @@ def discussion_items(
             items.append(Item("graded", course, now, "", title, "", url,
                               note=f"{new_posts} new post{'s' if new_posts != 1 else ''}"))
         if is_forum:
-            for e in view.get("view") or []:
-                if e.get("deleted") or _is_staff(e, staff) or int(e["id"]) in cleared:
-                    continue
-                if any(_is_staff(r, staff) for r, _ in _walk(e.get("replies") or [])):
-                    continue
-                created = parse_time(e["created_at"])
-                items.append(Item("unanswered", course, created, who(e), title, html_to_text(str(e.get("message") or "")),
-                                  f"{url}#entry-{e['id']}", entry_id=int(e["id"]), note=_age_note(created, now)))
+            items.extend(_unanswered(course, t, view, staff, now, cleared))
     return items
+
+
+def _unanswered(
+    course: Course, forum: dict[str, Any], view: dict[str, Any], staff: set[int], now: datetime, cleared: set[int]
+) -> list[Item]:
+    """The Open Forum's top-level posts no Staff member has replied to, less the cleared ones."""
+    names = {int(p["id"]): str(p.get("display_name") or "") for p in view.get("participants") or []}
+    title, url = str(forum.get("title") or ""), str(forum.get("html_url") or "")
+    items: list[Item] = []
+    for e in view.get("view") or []:
+        if e.get("deleted") or _is_staff(e, staff) or int(e["id"]) in cleared:
+            continue
+        if any(_is_staff(r, staff) for r, _ in _walk(e.get("replies") or [])):
+            continue
+        created = parse_time(e["created_at"])
+        uid = e.get("user_id")
+        who = names.get(int(uid), f"User {uid}") if uid is not None else "Anonymous"
+        items.append(Item("unanswered", course, created, who, title, html_to_text(str(e.get("message") or "")),
+                          f"{url}#entry-{e['id']}", entry_id=int(e["id"]), note=_age_note(created, now)))
+    return items
+
+
+def unanswered_items(client: CanvasClient, course: Course, staff: set[int], now: datetime, cleared: set[int]) -> list[Item]:
+    """The Open Forum's unanswered posts, read on their own (the Week ahead's "Still open")."""
+    forum = _open_forum(_topics(client, course))
+    return [] if forum is None else _unanswered(course, forum, _view(client, course, forum), staff, now, cleared)
 
 
 def open_forum_entry_ids(client: CanvasClient, course: Course) -> set[int]:

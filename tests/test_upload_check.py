@@ -182,7 +182,7 @@ def test_a_comment_whose_zero_never_reached_canvas_gets_the_zero_but_no_second_c
 
 def test_an_unchanged_starter_notebook_is_held_with_no_score() -> None:
     unchanged = UploadedFile("lab2.ipynb", notebook(*STARTER, markdown=("My notes",)))
-    edited = UploadedFile("lab2.ipynb", notebook("import pandas as pd", "df = pd.read_csv('x.csv')"))
+    edited = UploadedFile("lab2.ipynb", notebook("import pandas as pd", "df = pd.read_csv('x.csv')  # your code here"))
     assert outcomes(quiz(taker(ADA, (unchanged,)), taker(GRACE, (edited,)))) == [
         ("held_starter", "Ada Lovelace", None), ("point", "Grace Hopper", 1.0)]
 
@@ -281,3 +281,27 @@ def test_the_json_has_every_outcome() -> None:
         "student": "Alan Turing", "user_id": 13, "kind": "zero_with_comment", "score": 0,
         "detail": "lab2.html is an HTML file", "comment": check.outcomes[0].comment}]
     assert data["markdown"].startswith("# Upload check")
+
+
+def test_a_notebook_identical_to_one_already_scored_is_still_held() -> None:
+    same = notebook("df = load()", "df.describe()")
+    scored = taker(ADA, (UploadedFile("a.ipynb", same),), score=1.0)
+    late = taker(GRACE, (UploadedFile("b.ipynb", same),))
+    found = plan_check([quiz(scored, late)], ME, NOW).outcomes
+    assert [(o.kind, o.taker.student.name, o.detail) for o in found] == [
+        ("held_identical", "Grace Hopper", "same cells as 001 Ada Lovelace")]
+
+
+def test_one_notebook_in_a_reply_fixes_one_question_not_two() -> None:
+    week1, week2 = question(501, 12, 0.5, week=1), question(502, 13, 0.5, week=2)
+    html = (UploadedFile("lab.html", b"<html></html>"),)
+    q = quiz(questions=(week1, week2))
+    asked = [Reply(ME, COMMENTED, f"For question {n} on the Week 2 Homework Quiz, ... Reply to this comment with ...")
+             for n in (12, 13)]
+    one_file = Taker(ADA, 911, 1, {501: Answer(html, 0), 502: Answer(html, 0)},
+                     (*asked, reply(et(1, 27, 9), GOOD)))
+    found = plan_check([QuizRun(C1, q.assignment_id, q.quiz_id, q.title, q.questions, [one_file])], ME, et(1, 28, 9)).outcomes
+    assert [(o.kind, o.question.number) for o in found] == [("fix_accepted", 12), ("awaiting_fix", 13)]
+    two_files = Taker(ADA, 911, 1, one_file.answers, (*asked, reply(et(1, 27, 9), GOOD, GOOD)))
+    found = plan_check([QuizRun(C1, q.assignment_id, q.quiz_id, q.title, q.questions, [two_files])], ME, et(1, 28, 9)).outcomes
+    assert [(o.kind, o.question.number) for o in found] == [("fix_accepted", 12), ("fix_accepted", 13)]

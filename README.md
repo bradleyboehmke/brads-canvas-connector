@@ -35,7 +35,7 @@ In Claude Code, add the plugin with the skills:
 /plugin install canvas-connector@brads-canvas-connector
 ```
 
-Set `CANVAS_API_TOKEN` and `CANVAS_BASE_URL` for your Canvas account, and `CANVAS_DATA_DIR` for the Student data folder. `CANVAS_REPOS_DIR` is the folder holding the Course repos (`uc-bana-4080`, `uc-bana-7025`), which the Upload check reads starter notebooks from. That folder must sit outside every git repository, since student work never goes in a repo ([ADR 0001](docs/adr/0001-student-data-outside-repos.md)); the connector refuses one inside a repo.
+Set `CANVAS_API_TOKEN` and `CANVAS_BASE_URL` for your Canvas account, and `CANVAS_DATA_DIR` for the Student data folder. That folder must sit outside every git repository, since student work never goes in a repo ([ADR 0001](docs/adr/0001-student-data-outside-repos.md)); the connector refuses one inside a repo. `CANVAS_REPOS_DIR` is the folder holding the Course repos (`uc-bana-4080`, `uc-bana-7025`), which the Upload check reads starter notebooks from.
 
 Courses are named by number and section (`bana4080-001`), Offerings by number alone (`bana4080`), and Sandboxes by title. Commands use the latest Term with a published Course unless you pass `--term 27SS`.
 

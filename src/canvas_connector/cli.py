@@ -1377,8 +1377,8 @@ def upload_check(
     if as_json:
         click.echo(uc.render_json(check, apply_changes, saved.canvas_path, saved.local, partial))
         return
-    for label, (title, _each) in uc.LABELS.items():
-        count = sum(1 for o in check.outcomes if o.kind == label)
+    for kind, (title, _each) in uc.LABELS.items():
+        count = sum(1 for o in check.outcomes if o.kind == kind)
         if count:
             click.echo(f"{title}: {count}")
     if not check.outcomes:

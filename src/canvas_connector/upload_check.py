@@ -8,11 +8,10 @@ the report, without calling Canvas."""
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from canvas_connector.courses import EASTERN, Course, offering_key
@@ -99,7 +98,7 @@ class Outcome:
     taker: Taker
     question: UploadQuestion
     score: float | None = None  # the score to write, or None for none
-    comment: str = ""  # the comment to post, or "" for none
+    comment: str = ""  # the comment to add to the submission, or "" for none
     detail: str = ""
     notebook: UploadedFile | None = field(default=None, repr=False)  # the notebook earning a point
 
@@ -112,7 +111,8 @@ class UploadCheck:
     failed: list[tuple[Course, str]]  # Courses Canvas couldn't read, with the error
     outcomes: list[Outcome] = field(default_factory=list)
     write_errors: list[str] = field(default_factory=list)  # writes Canvas refused in an applied run
-    unwritten: list[Outcome] = field(default_factory=list)  # outcomes whose writes Canvas refused
+    unwritten: list[Outcome] = field(default_factory=list)  # outcomes whose score Canvas refused
+    uncommented: list[Outcome] = field(default_factory=list)  # outcomes scored but whose comment Canvas refused
 
 
 def read_notebook(data: bytes) -> dict[str, Any] | None:
@@ -136,32 +136,58 @@ def plan_check(
     check = UploadCheck(now, list(courses), list(quizzes), list(failed))
     for q in quizzes:
         for t in q.takers:
-            for question in q.questions:
-                found = _settle(q, t, question, me, now)
-                if found is not None:
-                    check.outcomes.append(found)
-    _hold_identical(check.outcomes)
+            used: set[tuple[int, int]] = set()  # reply files already given to a question, as (comment, file) positions
+            thanked = False
+            for question in sorted(q.questions, key=lambda x: x.number):
+                found = _settle(q, t, question, me, now, used)
+                if found is None:
+                    continue
+                if found.kind == FIX_ACCEPTED:
+                    found = found if not thanked else replace(found, comment="")  # one thank-you per student
+                    thanked = True
+                check.outcomes.append(found)
+    _hold_identical(check)
     return check
 
 
-def _hold_identical(outcomes: list[Outcome]) -> None:
+def _hold_identical(check: UploadCheck) -> None:
     """Hold every notebook earning a point whose cells match another's for the
-    same question in the same Offering, naming the others in each."""
-    groups: dict[tuple[Any, ...], list[int]] = {}
-    for n, o in enumerate(outcomes):
+    same question in the same Offering, naming the others in each. A notebook
+    already scored counts as a match, so a group stays held until each member
+    is scored."""
+    groups: dict[tuple[Any, ...], list[tuple[str, int | None]]] = {}  # (who, outcome index, or None when scored)
+
+    def key(q: QuizRun, question: UploadQuestion, file: UploadedFile) -> tuple[Any, ...]:
+        return (offering_key(q.course), q.title, question.number, _cells(file))
+
+    for q in check.quizzes:
+        for t in q.takers:
+            for question in q.questions:
+                answer = t.answers.get(question.id)
+                if answer is None or answer.score is None:
+                    continue
+                scored = next((f for f in answer.files if wrong_file(f) is None), None)
+                if scored is not None:
+                    groups.setdefault(key(q, question, scored), []).append((_label(q.course, t.student), None))
+    for i, o in enumerate(check.outcomes):
         if o.kind == POINT and o.notebook is not None:
-            key = (offering_key(o.quiz.course), o.quiz.title, o.question.number, _cells(o.notebook))
-            groups.setdefault(key, []).append(n)
+            groups.setdefault(key(o.quiz, o.question, o.notebook), []).append((_who(o), i))
     for members in groups.values():
         if len(members) < 2:
             continue
-        for n in members:
-            others = ", ".join(_who(outcomes[m]) for m in members if m != n)
-            outcomes[n] = replace(outcomes[n], kind=HELD_IDENTICAL, score=None, detail=f"same cells as {others}")
+        for _name, index in members:
+            if index is not None:
+                others = ", ".join(w for w, m in members if m != index)
+                check.outcomes[index] = replace(check.outcomes[index], kind=HELD_IDENTICAL, score=None,
+                                                detail=f"same cells as {others}")
+
+
+def _label(course: Course, student: Student) -> str:
+    return f"{course.section or course.short_name} {student.name}"
 
 
 def _who(o: Outcome) -> str:
-    return f"{o.quiz.course.section or o.quiz.course.short_name} {o.taker.student.name}"
+    return _label(o.quiz.course, o.taker.student)
 
 
 def _source(cell: Any) -> str:
@@ -184,11 +210,13 @@ def code_cells(data: bytes) -> tuple[str, ...] | None:
     return _code(UploadedFile("", data)) if read_notebook(data) is not None else None
 
 
-def _settle(q: QuizRun, t: Taker, question: UploadQuestion, me: int, now: datetime) -> Outcome | None:
+def _settle(
+    q: QuizRun, t: Taker, question: UploadQuestion, me: int, now: datetime, used: set[tuple[int, int]]
+) -> Outcome | None:
     answer = t.answers.get(question.id, Answer((), None))
     asked = next((c for c in t.comments if c.author_id == me and _asks_for_fix(c.text, q, question)), None)
     if asked is not None and answer.score in (None, 0):
-        return _fix(q, t, question, asked, answer, now)
+        return _fix(q, t, question, asked, answer, now, used)
     if answer.score is not None:
         return None
     if not answer.files:
@@ -209,21 +237,28 @@ def _asks_for_fix(text: str, q: QuizRun, question: UploadQuestion) -> bool:
     return f"For question {question.number} on the {q.title}," in text and "Reply to this comment with" in text
 
 
-def _fix(q: QuizRun, t: Taker, question: UploadQuestion, asked: Reply, answer: Answer, now: datetime) -> Outcome | None:
-    """A wrong-file question after its comment: what the student's replies with files add up to."""
+def _fix(
+    q: QuizRun, t: Taker, question: UploadQuestion, asked: Reply, answer: Answer, now: datetime,
+    used: set[tuple[int, int]],
+) -> Outcome | None:
+    """A wrong-file question after its comment: what the student's replies with
+    files add up to. Each notebook in a reply fixes one question, in question order."""
     deadline = reply_by(asked.when)
     zero = 0.0 if answer.score is None else None  # the zero, if it never reached Canvas
-    replies = [c for c in t.comments if c.author_id == t.student.id and c.when > asked.when and c.files]
-    good = [(c, f) for c in replies for f in c.files if wrong_file(f) is None]
-    on_time = [(c, f) for c, f in good if c.when <= deadline]
+    replies = [(n, c) for n, c in enumerate(t.comments) if c.author_id == t.student.id and c.when > asked.when and c.files]
+    good = [((n, m), c, f) for n, c in replies for m, f in enumerate(c.files)
+            if wrong_file(f) is None and (n, m) not in used]
+    on_time = [(at, c, f) for at, c, f in good if c.when <= deadline]
     if on_time:
-        c, f = on_time[0]
+        at, c, f = on_time[0]
+        used.add(at)
         return Outcome(FIX_ACCEPTED, q, t, question, question.points, FIX_THANKS, f"{f.name}, sent {short(c.when)}")
     if good:
-        c, f = good[0]
+        _at, c, f = good[0]
         return Outcome(FIX_LATE, q, t, question, zero, detail=f"{f.name}, sent {short(c.when)}; reply-by was {day(deadline)}")
-    if replies:
-        last = replies[-1]
+    wrong = [c for _n, c in replies if all(wrong_file(f) is not None for f in c.files)]
+    if wrong:
+        last = wrong[-1]
         names = ", ".join(f.name for f in last.files)
         return Outcome(FIX_BAD, q, t, question, zero, detail=f"{names}, sent {short(last.when)}: still not a notebook")
     if now <= deadline:
@@ -276,8 +311,8 @@ def first_name(student: Student) -> str:
 
 def reply_by(commented: datetime) -> datetime:
     """The last moment of the Fix window: the end of the day, Eastern, 7 days after the comment."""
-    day = (commented.astimezone(EASTERN) + FIX_WINDOW).date()
-    return datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=EASTERN)
+    last = (commented.astimezone(EASTERN) + FIX_WINDOW).date()
+    return datetime(last.year, last.month, last.day, 23, 59, 59, tzinfo=EASTERN)
 
 
 def wrong_file_comment(

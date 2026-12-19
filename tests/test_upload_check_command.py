@@ -58,6 +58,7 @@ def course_routes(cid: int, submissions: list[dict[str, Any]]) -> dict[str, Any]
              "assignment_id": 24432690, "quiz_type": "assignment"},
         ],
         f"/courses/{cid}/quizzes/6122825/questions": [
+            {"id": 499, "question_type": "text_only_question", "points_possible": 0},
             {"id": 500, "question_type": "multiple_choice_question", "points_possible": 1}, UPLOAD_QUESTION],
         f"/courses/{cid}/assignments/24432710/submissions": submissions,
         f"/courses/{cid}/quizzes/6122825/submissions": {"quiz_submissions": [
@@ -264,3 +265,36 @@ def test_the_change_log_counts_only_the_writes_that_went_through(tmp_path: Path)
     run(fake, tmp_path, "--apply")
     log = (tmp_path / "27SS" / "bana4080-001-full" / "course-log" / "CHANGELOG.md").read_text()
     assert "- Week 2 Homework Quiz (quiz 6122825): 1 point, 1 zero for no file" in log
+
+
+def test_quiz_matches_whole_words_so_week_1_is_not_week_10(tmp_path: Path) -> None:
+    fake = fake_canvas()
+    quizzes = fake.routes["/courses/1932720/quizzes"]
+    quizzes[0] = {**quizzes[0], "title": "Week 12 Homework Quiz"}
+    data = json.loads(run(fake, None, "--quiz", "Week 1", "--course", "bana4080-001", "--json").output)
+    assert data["outcomes"] == []
+
+
+def test_a_refused_comment_still_logs_the_score_that_was_written(tmp_path: Path) -> None:
+    fake = fake_canvas()
+    fake.routes["PUT /courses/1932720/assignments/24432710/submissions/13"] = \
+        lambda r: httpx.Response(400, json={"errors": [{"message": "no"}]})
+    result = run(fake, tmp_path, "--apply")
+    assert "Write failed: bana4080-001 Alan Turing, Week 2 Homework Quiz: comment not added:" in result.output
+    log = (tmp_path / "27SS" / "bana4080-001-full" / "course-log" / "CHANGELOG.md").read_text()
+    assert "1 point, 1 zero for a wrong file (0 commented), 1 zero for no file" in log
+
+
+def test_a_notebook_matching_one_already_scored_is_held(tmp_path: Path) -> None:
+    fake = fake_canvas()
+    fake.routes["/files/73/download"] = file_body(notebook("x = 1"))  # Grace's scored notebook, same as Ada's
+    run(fake, None)
+    assert "  - 001 Ada Lovelace: same cells as 001 Grace Hopper" in saved(fake)[REPORT][1]
+
+
+def test_a_quiz_with_every_upload_scored_downloads_nothing(tmp_path: Path) -> None:
+    fake = fake_canvas()
+    fake.routes["/courses/1932740/assignments/24432710/submissions"] = [
+        student(21, "Katherine Johnson", "Johnson, Katherine", [answer(501, 74, correct=True, points=1)])]
+    run(fake, None, "--course", "bana4080-002")
+    assert not any(r.method == "GET" and r.url.path.startswith("/api/v1/files/") for r in fake.requests)

@@ -1,0 +1,283 @@
+import json
+from datetime import datetime, timezone
+
+from canvas_connector.courses import EASTERN, Course
+from canvas_connector.roster import Student
+from canvas_connector.upload_check import (
+    Answer,
+    Outcome,
+    QuizRun,
+    Reply,
+    Taker,
+    UploadedFile,
+    UploadQuestion,
+    plan_check,
+    render_json,
+    render_markdown,
+)
+
+ME = 1
+NOW = datetime(2027, 1, 26, 14, 0, tzinfo=timezone.utc)  # Tue Jan 26, 9:00 AM ET
+C1 = Course(1932720, "(27SS-Full) DATA MINING AND ANALYSIS (001)", "2271-1_22BANA4080001", True,
+            term="27SS", part_of_term="Full", offering="bana4080", section="001")
+C2 = Course(1932740, "(27SS-Full) DATA MINING AND ANALYSIS (002)", "2271-1_22BANA4080002", True,
+            term="27SS", part_of_term="Full", offering="bana4080", section="002")
+ADA = Student(11, "Ada Lovelace", "Lovelace, Ada")
+GRACE = Student(12, "Grace Hopper", "Hopper, Grace")
+ALAN = Student(13, "Alan Turing", "Turing, Alan")
+STARTER = ("import pandas as pd", "# your code here")
+
+
+def et(month: int, day: int, hour: int, minute: int = 0) -> datetime:
+    return datetime(2027, month, day, hour, minute, tzinfo=EASTERN)
+
+
+def notebook(*code: str, markdown: tuple[str, ...] = (), **metadata: object) -> bytes:
+    cells: list[dict[str, object]] = [{"cell_type": "markdown", "source": m, "metadata": {}} for m in markdown]
+    cells += [{"cell_type": "code", "source": c, "metadata": metadata, "outputs": [], "execution_count": None} for c in code]
+    return json.dumps({"cells": cells, "metadata": metadata, "nbformat": 4, "nbformat_minor": 5}).encode()
+
+
+def question(qid: int = 501, number: int = 12, points: float = 1.0, week: int | None = 2,
+             starter: tuple[str, ...] | None = STARTER, starter_note: str = "") -> UploadQuestion:
+    return UploadQuestion(qid, number, points, week, starter, starter_note)
+
+
+def taker(student: Student, files: tuple[UploadedFile, ...] | None, *, score: float | None = None,
+          comments: tuple[Reply, ...] = (), qid: int = 501) -> Taker:
+    answers = {} if files is None and score is None else {qid: Answer(files or (), score)}
+    return Taker(student, 900 + student.id, 1, answers, comments)
+
+
+def quiz(*takers: Taker, course: Course = C1, questions: tuple[UploadQuestion, ...] | None = None) -> QuizRun:
+    return QuizRun(course, 24432710, 6122825, "Week 2 Homework Quiz", list(questions or (question(),)), list(takers))
+
+
+def outcomes(*quizzes: QuizRun, now: datetime = NOW) -> list[tuple[str, str, float | None]]:
+    return [(o.kind, o.taker.student.name, o.score) for o in plan_check(list(quizzes), ME, now).outcomes]
+
+
+def one(*quizzes: QuizRun, now: datetime = NOW) -> Outcome:
+    found = plan_check(list(quizzes), ME, now).outcomes
+    assert len(found) == 1, found
+    return found[0]
+
+
+def test_a_notebook_with_cells_earns_the_points_whatever_its_name() -> None:
+    q = quiz(taker(ADA, (UploadedFile("Copy of lab (1).txt", notebook("x = 1")),)))
+    assert outcomes(q) == [("point", "Ada Lovelace", 1.0)]
+
+
+def test_a_wrong_file_scores_zero_with_a_comment_asking_for_the_notebook() -> None:
+    found = one(quiz(taker(ADA, (UploadedFile("lab2.html", b"<!DOCTYPE html>\n<html><body>Lab</body></html>"),))))
+    assert (found.kind, found.score) == ("zero_with_comment", 0)
+    assert found.comment == (
+        "Hi Ada,\n\n"
+        "For question 12 on the Week 2 Homework Quiz, the file you uploaded (lab2.html) is an HTML file, "
+        "not the .ipynb notebook the question asked for, so that question is a zero for now.\n\n"
+        "Reply to this comment with your Week 2 Lab notebook (.ipynb) attached by Tuesday, February 2, "
+        "and I'll give you the point.\n\n"
+        "Thanks,\nBrad"
+    )
+
+
+def first_sentence(file: UploadedFile) -> str:
+    text: str = one(quiz(taker(ADA, (file,)))).comment
+    return text.split("\n\n")[1]
+
+
+def test_a_broken_notebook_wont_open() -> None:
+    assert first_sentence(UploadedFile("lab2.ipynb", b'{"cells": [{"cell_type": "code", "sou')) == (
+        "For question 12 on the Week 2 Homework Quiz, the file you uploaded (lab2.ipynb) won't open as a notebook, "
+        "so that question is a zero for now.")
+
+
+def test_a_notebook_with_no_cells_is_empty() -> None:
+    assert first_sentence(UploadedFile("lab2.ipynb", notebook())) == (
+        "For question 12 on the Week 2 Homework Quiz, the notebook you uploaded (lab2.ipynb) is empty, "
+        "so that question is a zero for now.")
+
+
+def test_other_files_are_named_by_kind() -> None:
+    assert "(lab2.pdf) is a PDF, not the .ipynb" in first_sentence(UploadedFile("lab2.pdf", b"%PDF-1.7\n"))
+    assert "(lab2.py) is a .py file, not the .ipynb" in first_sentence(UploadedFile("lab2.py", b"import pandas\n"))
+    assert "(lab2.docx) is a Word document, not" in first_sentence(UploadedFile("lab2.docx", b"PK\x03\x04"))
+
+
+def test_a_taker_with_no_file_scores_zero_and_gets_no_comment() -> None:
+    skipped = taker(ADA, None)
+    empty_answer = taker(GRACE, ())
+    found = plan_check([quiz(skipped, empty_answer)], ME, NOW).outcomes
+    assert [(o.kind, o.taker.student.name, o.score, o.comment) for o in found] == [
+        ("zero_no_file", "Ada Lovelace", 0, ""), ("zero_no_file", "Grace Hopper", 0, "")]
+
+
+def test_a_question_that_already_has_a_score_is_left_alone() -> None:
+    html = (UploadedFile("lab2.html", b"<html></html>"),)
+    assert outcomes(quiz(taker(ADA, html, score=1.0), taker(GRACE, None, score=0.5))) == []
+
+
+def test_each_upload_question_is_scored_on_its_own() -> None:
+    week1, week2 = question(501, 12, 0.5, week=1), question(502, 13, 0.5, week=2)
+    ada = Taker(ADA, 911, 1, {501: Answer((UploadedFile("lab1.ipynb", notebook("x = 1")),), None),
+                               502: Answer((UploadedFile("lab2.html", b"<html></html>"),), None)})
+    found = plan_check([quiz(ada, questions=(week1, week2))], ME, NOW).outcomes
+    assert [(o.kind, o.question.number, o.score) for o in found] == [("point", 12, 0.5), ("zero_with_comment", 13, 0)]
+    assert "your Week 2 Lab notebook" in found[1].comment
+
+
+COMMENTED = et(1, 26, 9)  # Tue Jan 26: the reply-by date is Tue Feb 2
+ASKED = Reply(ME, COMMENTED, "Hi Ada,\n\nFor question 12 on the Week 2 Homework Quiz, the file you uploaded (lab2.html) "
+              "is an HTML file, not the .ipynb notebook the question asked for, so that question is a zero for now.\n\n"
+              "Reply to this comment with your Week 2 Lab notebook (.ipynb) attached by Tuesday, February 2, "
+              "and I'll give you the point.\n\nThanks,\nBrad")
+
+
+def after_comment(*replies: Reply, score: float | None = 0, now: datetime = et(2, 10, 9)) -> list[tuple[str, float | None, str]]:
+    ada = taker(ADA, (UploadedFile("lab2.html", b"<html></html>"),), score=score, comments=(ASKED, *replies))
+    return [(o.kind, o.score, o.comment) for o in plan_check([quiz(ada)], ME, now).outcomes]
+
+
+def reply(when: datetime, *files: UploadedFile, author: int = ADA.id) -> Reply:
+    return Reply(author, when, "here it is", files)
+
+
+GOOD = UploadedFile("lab2.ipynb", notebook("x = 1"))
+
+
+def test_a_notebook_sent_by_the_last_day_of_the_fix_window_earns_the_point() -> None:
+    assert after_comment(reply(et(2, 2, 23, 30), GOOD)) == [("fix_accepted", 1.0, "Got it, thanks!\nBrad")]
+
+
+def test_a_notebook_sent_the_day_after_the_window_is_late() -> None:
+    assert after_comment(reply(et(2, 3, 0, 30), GOOD)) == [("fix_late", None, "")]
+
+
+def test_a_reply_that_is_still_the_wrong_file_keeps_the_zero_with_no_second_comment() -> None:
+    assert after_comment(reply(et(1, 27, 9), UploadedFile("lab2.pdf", b"%PDF-1.7"))) == [("fix_bad", None, "")]
+
+
+def test_a_later_good_reply_wins_over_an_earlier_bad_one() -> None:
+    bad = reply(et(1, 27, 9), UploadedFile("lab2.pdf", b"%PDF-1.7"))
+    assert after_comment(bad, reply(et(1, 28, 9), GOOD))[0][0] == "fix_accepted"
+
+
+def test_no_reply_yet_inside_the_window_is_awaiting_and_nothing_after_it() -> None:
+    assert after_comment(reply(et(1, 27, 9)), now=et(2, 1, 9)) == [("awaiting_fix", None, "")]
+    assert after_comment(now=et(2, 3, 9)) == []
+
+
+def test_files_on_someone_elses_comments_are_not_a_fix() -> None:
+    assert after_comment(reply(et(1, 27, 9), GOOD, author=ME), now=et(2, 1, 9)) == [("awaiting_fix", None, "")]
+
+
+def test_a_score_brad_changed_after_the_comment_is_left_alone() -> None:
+    assert after_comment(reply(et(1, 27, 9), GOOD), score=0.5) == []
+
+
+def test_a_comment_whose_zero_never_reached_canvas_gets_the_zero_but_no_second_comment() -> None:
+    assert after_comment(score=None, now=et(2, 1, 9)) == [("awaiting_fix", 0, "")]
+    assert after_comment(score=None, now=et(2, 3, 9)) == [("zero_with_comment", 0, "")]
+
+
+def test_an_unchanged_starter_notebook_is_held_with_no_score() -> None:
+    unchanged = UploadedFile("lab2.ipynb", notebook(*STARTER, markdown=("My notes",)))
+    edited = UploadedFile("lab2.ipynb", notebook("import pandas as pd", "df = pd.read_csv('x.csv')"))
+    assert outcomes(quiz(taker(ADA, (unchanged,)), taker(GRACE, (edited,)))) == [
+        ("held_starter", "Ada Lovelace", None), ("point", "Grace Hopper", 1.0)]
+
+
+def test_without_a_single_starter_the_starter_check_is_skipped() -> None:
+    unchanged = UploadedFile("lab2.ipynb", notebook(*STARTER))
+    q = quiz(taker(ADA, (unchanged,)), questions=(question(starter=None, starter_note="no lab-02 notebook"),))
+    assert outcomes(q) == [("point", "Ada Lovelace", 1.0)]
+
+
+def test_identical_notebooks_across_both_sections_are_all_held() -> None:
+    same = notebook("df = load()", "df.describe()", markdown=("Q1",))
+    same_but_metadata = notebook("df = load()", "df.describe()", markdown=("Q1",), colab={"name": "x"})
+    other = notebook("df = load()", "df.head()", markdown=("Q1",))
+    q1 = quiz(taker(ADA, (UploadedFile("a.ipynb", same),)), taker(ALAN, (UploadedFile("c.ipynb", other),)))
+    q2 = quiz(taker(GRACE, (UploadedFile("b.ipynb", same_but_metadata),)), course=C2)
+    found = plan_check([q1, q2], ME, NOW).outcomes
+    assert [(o.kind, o.taker.student.name, o.score) for o in found] == [
+        ("held_identical", "Ada Lovelace", None), ("point", "Alan Turing", 1.0), ("held_identical", "Grace Hopper", None)]
+    assert found[0].detail == "same cells as 002 Grace Hopper"
+    assert found[2].detail == "same cells as 001 Ada Lovelace"
+
+
+def test_notebooks_for_different_questions_are_never_identical() -> None:
+    same = notebook("df = load()")
+    q1 = quiz(taker(ADA, (UploadedFile("a.ipynb", same),)))
+    other_quiz = QuizRun(C2, 1, 2, "Week 4 Homework Quiz", [question()], [taker(GRACE, (UploadedFile("b.ipynb", same),))])
+    assert [o.kind for o in plan_check([q1, other_quiz], ME, NOW).outcomes] == ["point", "point"]
+
+
+def test_the_report_lists_each_question_by_outcome_with_the_comments_to_post() -> None:
+    edsger = Student(14, "Edsger Dijkstra", "Dijkstra, Edsger")
+    q1 = quiz(taker(ADA, (UploadedFile("lab2.ipynb", notebook("x = 1")),)),
+              taker(ALAN, (UploadedFile("lab2.html", b"<html></html>"),)),
+              taker(edsger, None))
+    q2 = quiz(taker(GRACE, (UploadedFile("lab2.ipynb", notebook(*STARTER)),)), course=C2,
+              questions=(question(starter=None, starter_note="no lab-02 notebook in uc-bana-4080/labs"),))
+    md = render_markdown(plan_check([q1, q2], ME, NOW, failed=[(C2, "Canvas said no")]), applied=False)
+    assert md == """# Upload check, Tue Jan 26, 2027 9:00 AM ET
+
+Preview: nothing was written to Canvas. Run `canvas upload-check --apply` to write the scores and comments below.
+
+Courses: bana4080-001, bana4080-002.
+
+## bana4080: Week 2 Homework Quiz
+
+### Question 12: Week 2 Lab (1 pt)
+
+- Point (2): 001 Ada Lovelace, 002 Grace Hopper
+- Zero, wrong file (1):
+  - 001 Alan Turing: lab2.html is an HTML file
+- Zero, no file (1): 001 Edsger Dijkstra
+- Starter check skipped (002): no lab-02 notebook in uc-bana-4080/labs
+
+## Comments
+
+### 001 Alan Turing: Week 2 Homework Quiz, question 12
+
+Hi Alan,
+
+For question 12 on the Week 2 Homework Quiz, the file you uploaded (lab2.html) is an HTML file, not the .ipynb notebook the question asked for, so that question is a zero for now.
+
+Reply to this comment with your Week 2 Lab notebook (.ipynb) attached by Tuesday, February 2, and I'll give you the point.
+
+Thanks,
+Brad
+
+## Not checked
+
+- bana4080-002: Canvas said no
+"""
+
+
+def test_held_cases_and_fixes_have_a_line_each_with_the_reason() -> None:
+    ada = taker(ADA, (UploadedFile("lab2.html", b"<html></html>"),), score=0,
+                comments=(ASKED, reply(et(1, 27, 9), GOOD)))
+    grace = taker(GRACE, (UploadedFile("lab2.ipynb", notebook(*STARTER)),))
+    md = render_markdown(plan_check([quiz(ada, grace)], ME, NOW), applied=True)
+    assert "Applied: the scores and comments below were written to Canvas." in md
+    assert "- Fix accepted (1):\n  - 001 Ada Lovelace: lab2.ipynb, sent Wed Jan 27 9:00 AM\n" in md
+    assert "- Held, unchanged starter (1):\n  - 001 Grace Hopper: lab2.ipynb: the starter's code cells, unchanged\n" in md
+    assert "### 001 Ada Lovelace: Week 2 Homework Quiz, question 12\n\nGot it, thanks!\nBrad\n" in md
+
+
+def test_a_run_with_nothing_open_says_so() -> None:
+    md = render_markdown(plan_check([], ME, NOW), applied=False)
+    assert "No upload questions to score." in md and "## Comments" not in md
+
+
+def test_the_json_has_every_outcome() -> None:
+    check = plan_check([quiz(taker(ALAN, (UploadedFile("lab2.html", b"<html></html>"),)))], ME, NOW)
+    data = json.loads(render_json(check, applied=False, report="course-desk/upload-check/x.md", local=None, partial=True))
+    assert data["applied"] is False and data["partial"] is True and data["report"] == "course-desk/upload-check/x.md"
+    assert data["outcomes"] == [{
+        "course": "bana4080-001", "quiz": "Week 2 Homework Quiz", "assignment_id": 24432710, "question": 12,
+        "student": "Alan Turing", "user_id": 13, "kind": "zero_with_comment", "score": 0,
+        "detail": "lab2.html is an HTML file", "comment": check.outcomes[0].comment}]
+    assert data["markdown"].startswith("# Upload check")

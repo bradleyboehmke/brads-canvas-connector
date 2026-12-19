@@ -35,7 +35,7 @@ In Claude Code, add the plugin with the skills:
 /plugin install canvas-connector@brads-canvas-connector
 ```
 
-Set `CANVAS_API_TOKEN` and `CANVAS_BASE_URL` for your Canvas account, and `CANVAS_DATA_DIR` for the Student data folder. That folder must sit outside every git repository, since student work never goes in a repo ([ADR 0001](docs/adr/0001-student-data-outside-repos.md)); the connector refuses one inside a repo.
+Set `CANVAS_API_TOKEN` and `CANVAS_BASE_URL` for your Canvas account, and `CANVAS_DATA_DIR` for the Student data folder. `CANVAS_REPOS_DIR` is the folder holding the Course repos (`uc-bana-4080`, `uc-bana-7025`), which the Upload check reads starter notebooks from. That folder must sit outside every git repository, since student work never goes in a repo ([ADR 0001](docs/adr/0001-student-data-outside-repos.md)); the connector refuses one inside a repo.
 
 Courses are named by number and section (`bana4080-001`), Offerings by number alone (`bana4080`), and Sandboxes by title. Commands use the latest Term with a published Course unless you pass `--term 27SS`.
 
@@ -120,6 +120,16 @@ canvas todo done 5                  # marks it done in every Course it was made 
 ```
 
 The Week ahead lists what needs a fix (items due but hidden from students, due dates or titles that differ between sections, weeks with no announcement, Courses that couldn't be read), the grading backlog (needs grading or not yet Released, past due only), what's due and which announcements post, peer reviews still owed, last week's missing work and anyone missing two or more this term, unanswered Open Forum posts and unread messages over two days old, and my To-dos. When both sections match, a line says "both". It changes nothing in Canvas and goes to `course-desk/week/<Monday>.md`, plus a copy in `$CANVAS_DATA_DIR/week/`. To-dos are Canvas planner notes, which students never see. `/week` runs it and writes a triage: top priorities, what the TA can take, and draft weekly overviews in my voice for any announcement gaps.
+
+### After a homework due date: the Upload check
+
+```bash
+canvas upload-check                    # preview: every past-due homework quiz with unscored notebook uploads
+canvas upload-check --apply            # write the scores and the wrong-file comments
+canvas upload-check --quiz "Week 2" --course bana4080   # one quiz, one Offering (a partial run)
+```
+
+The Upload check scores each quiz's notebook upload question: a file that opens as a notebook with at least one cell earns the points, a wrong file gets a zero and a comment in my voice asking for the .ipynb within the 7-day Fix window, and no file gets a zero. A notebook sent as a reply inside the window earns the point on the next run. An unchanged starter notebook (from `labs/` in the Course repo, found under `$CANVAS_REPOS_DIR`) and notebooks identical to another student's are held for me with no score. It never changes a question that already has a score, previews unless given `--apply`, saves its report to `course-desk/upload-check/`, and logs applied runs in each Course's change log. `/upload-check` runs the preview, shows me the plan and every comment, and applies on my yes.
 
 ### After a due date: collect the work
 

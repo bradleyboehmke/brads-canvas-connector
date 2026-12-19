@@ -1,0 +1,393 @@
+"""The Upload check: after a homework due date, score each quiz's notebook
+upload questions. A file that opens as a Jupyter notebook with at least one
+cell earns the question's points; a wrong file scores zero and gets a comment
+asking for the notebook within the Fix window; no file scores zero. The
+sources gather each quiz from Canvas; this module plans what to do and renders
+the report, without calling Canvas."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+from pathlib import PurePosixPath
+from typing import Any
+
+from canvas_connector.courses import EASTERN, Course, offering_key
+from canvas_connector.digest import course_labels, stamp
+from canvas_connector.roster import Student
+
+POINT = "point"
+ZERO_WITH_COMMENT = "zero_with_comment"
+ZERO_NO_FILE = "zero_no_file"
+FIX_ACCEPTED = "fix_accepted"
+FIX_LATE = "fix_late"
+FIX_BAD = "fix_bad"
+AWAITING_FIX = "awaiting_fix"
+HELD_STARTER = "held_starter"
+HELD_IDENTICAL = "held_identical"
+FIX_THANKS = "Got it, thanks!\nBrad"
+FIX_WINDOW = timedelta(days=7)
+
+
+@dataclass(frozen=True)
+class UploadedFile:
+    name: str
+    data: bytes
+
+
+@dataclass(frozen=True)
+class Reply:
+    """A comment on the student's submission: by Brad, the student or anyone."""
+
+    author_id: int
+    when: datetime
+    text: str
+    files: tuple[UploadedFile, ...] = ()
+
+
+@dataclass(frozen=True)
+class UploadQuestion:
+    """A file-upload question: its Canvas id, number in the quiz, points, the
+    lab week its text names, and that lab's starter code cells (None, with the
+    reason in ``starter_note``, when no single starter notebook was found)."""
+
+    id: int
+    number: int
+    points: float
+    week: int | None
+    starter: tuple[str, ...] | None = None
+    starter_note: str = ""
+
+
+@dataclass(frozen=True)
+class Answer:
+    files: tuple[UploadedFile, ...]
+    score: float | None  # None: nobody has scored it yet
+
+
+@dataclass(frozen=True)
+class Taker:
+    """A student who submitted the quiz: their latest attempt's upload answers
+    by question id (a question they skipped is missing) and their submission's comments."""
+
+    student: Student
+    quiz_submission_id: int
+    attempt: int
+    answers: dict[int, Answer]
+    comments: tuple[Reply, ...] = ()
+
+
+@dataclass(frozen=True)
+class QuizRun:
+    """One quiz in one Course, as the sources gathered it."""
+
+    course: Course
+    assignment_id: int
+    quiz_id: int
+    title: str
+    questions: list[UploadQuestion]
+    takers: list[Taker]
+
+
+@dataclass(frozen=True)
+class Outcome:
+    kind: str
+    quiz: QuizRun
+    taker: Taker
+    question: UploadQuestion
+    score: float | None = None  # the score to write, or None for none
+    comment: str = ""  # the comment to post, or "" for none
+    detail: str = ""
+    notebook: UploadedFile | None = field(default=None, repr=False)  # the notebook earning a point
+
+
+@dataclass
+class UploadCheck:
+    now: datetime
+    courses: list[Course]
+    quizzes: list[QuizRun]
+    failed: list[tuple[Course, str]]  # Courses Canvas couldn't read, with the error
+    outcomes: list[Outcome] = field(default_factory=list)
+    write_errors: list[str] = field(default_factory=list)  # writes Canvas refused in an applied run
+    unwritten: list[Outcome] = field(default_factory=list)  # outcomes whose writes Canvas refused
+
+
+def read_notebook(data: bytes) -> dict[str, Any] | None:
+    """The notebook in a file's bytes, or None when they aren't JSON with a cells list."""
+    try:
+        found = json.loads(data)
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return None
+    return found if isinstance(found, dict) and isinstance(found.get("cells"), list) else None
+
+
+def plan_check(
+    quizzes: Sequence[QuizRun], me: int, now: datetime, failed: Sequence[tuple[Course, str]] = (),
+    courses: Sequence[Course] | None = None,
+) -> UploadCheck:
+    """One outcome per student and upload question still to settle. ``me`` is
+    Brad's Canvas user id, the author of the wrong-file comments. ``courses``
+    are the Courses checked (by default, those of the quizzes and failures)."""
+    if courses is None:
+        courses = list({c.id: c for c in [*(q.course for q in quizzes), *(c for c, _ in failed)]}.values())
+    check = UploadCheck(now, list(courses), list(quizzes), list(failed))
+    for q in quizzes:
+        for t in q.takers:
+            for question in q.questions:
+                found = _settle(q, t, question, me, now)
+                if found is not None:
+                    check.outcomes.append(found)
+    _hold_identical(check.outcomes)
+    return check
+
+
+def _hold_identical(outcomes: list[Outcome]) -> None:
+    """Hold every notebook earning a point whose cells match another's for the
+    same question in the same Offering, naming the others in each."""
+    groups: dict[tuple[Any, ...], list[int]] = {}
+    for n, o in enumerate(outcomes):
+        if o.kind == POINT and o.notebook is not None:
+            key = (offering_key(o.quiz.course), o.quiz.title, o.question.number, _cells(o.notebook))
+            groups.setdefault(key, []).append(n)
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        for n in members:
+            others = ", ".join(_who(outcomes[m]) for m in members if m != n)
+            outcomes[n] = replace(outcomes[n], kind=HELD_IDENTICAL, score=None, detail=f"same cells as {others}")
+
+
+def _who(o: Outcome) -> str:
+    return f"{o.quiz.course.section or o.quiz.course.short_name} {o.taker.student.name}"
+
+
+def _source(cell: Any) -> str:
+    source = cell.get("source", "") if isinstance(cell, dict) else ""
+    return ("".join(source) if isinstance(source, list) else str(source)).strip()
+
+
+def _cells(file: UploadedFile) -> tuple[tuple[str, str], ...]:
+    """Each cell's type and source, leaving out outputs and metadata."""
+    found = read_notebook(file.data) or {"cells": []}
+    return tuple((str(c.get("cell_type")) if isinstance(c, dict) else "", _source(c)) for c in found["cells"])
+
+
+def _code(file: UploadedFile) -> tuple[str, ...]:
+    return tuple(source for kind, source in _cells(file) if kind == "code")
+
+
+def code_cells(data: bytes) -> tuple[str, ...] | None:
+    """A notebook's code cell sources, as the starter check compares them, or None when it isn't a notebook."""
+    return _code(UploadedFile("", data)) if read_notebook(data) is not None else None
+
+
+def _settle(q: QuizRun, t: Taker, question: UploadQuestion, me: int, now: datetime) -> Outcome | None:
+    answer = t.answers.get(question.id, Answer((), None))
+    asked = next((c for c in t.comments if c.author_id == me and _asks_for_fix(c.text, q, question)), None)
+    if asked is not None and answer.score in (None, 0):
+        return _fix(q, t, question, asked, answer, now)
+    if answer.score is not None:
+        return None
+    if not answer.files:
+        return Outcome(ZERO_NO_FILE, q, t, question, 0)
+    notebook = next((f for f in answer.files if wrong_file(f) is None), None)
+    if notebook is not None:
+        if question.starter is not None and _code(notebook) == tuple(s.strip() for s in question.starter):
+            return Outcome(HELD_STARTER, q, t, question, detail=f"{notebook.name}: the starter's code cells, unchanged")
+        return Outcome(POINT, q, t, question, question.points, detail=notebook.name, notebook=notebook)
+    problem = wrong_file(answer.files[0])
+    assert problem is not None
+    comment = wrong_file_comment(t.student, q, question, answer.files[0].name, problem, now)
+    return Outcome(ZERO_WITH_COMMENT, q, t, question, 0, comment, f"{answer.files[0].name} {problem.split(',')[0]}")
+
+
+def _asks_for_fix(text: str, q: QuizRun, question: UploadQuestion) -> bool:
+    """Whether a comment is this routine's wrong-file comment for the question."""
+    return f"For question {question.number} on the {q.title}," in text and "Reply to this comment with" in text
+
+
+def _fix(q: QuizRun, t: Taker, question: UploadQuestion, asked: Reply, answer: Answer, now: datetime) -> Outcome | None:
+    """A wrong-file question after its comment: what the student's replies with files add up to."""
+    deadline = reply_by(asked.when)
+    zero = 0.0 if answer.score is None else None  # the zero, if it never reached Canvas
+    replies = [c for c in t.comments if c.author_id == t.student.id and c.when > asked.when and c.files]
+    good = [(c, f) for c in replies for f in c.files if wrong_file(f) is None]
+    on_time = [(c, f) for c, f in good if c.when <= deadline]
+    if on_time:
+        c, f = on_time[0]
+        return Outcome(FIX_ACCEPTED, q, t, question, question.points, FIX_THANKS, f"{f.name}, sent {short(c.when)}")
+    if good:
+        c, f = good[0]
+        return Outcome(FIX_LATE, q, t, question, zero, detail=f"{f.name}, sent {short(c.when)}; reply-by was {day(deadline)}")
+    if replies:
+        last = replies[-1]
+        names = ", ".join(f.name for f in last.files)
+        return Outcome(FIX_BAD, q, t, question, zero, detail=f"{names}, sent {short(last.when)}: still not a notebook")
+    if now <= deadline:
+        return Outcome(AWAITING_FIX, q, t, question, zero, detail=f"reply by {day(deadline)}")
+    return None if zero is None else Outcome(ZERO_WITH_COMMENT, q, t, question, 0, detail="commented earlier")
+
+
+def short(moment: datetime) -> str:
+    local = moment.astimezone(EASTERN)
+    return f"{local:%a %b} {local.day} {local.hour % 12 or 12}:{local:%M %p}"
+
+
+def day(moment: datetime) -> str:
+    local = moment.astimezone(EASTERN)
+    return f"{local:%a %b} {local.day}"
+
+
+# --- wrong files ---
+
+
+def wrong_file(file: UploadedFile) -> str | None:
+    """What's wrong with a file as a notebook, worded to follow "the file you
+    uploaded (name) ...", or None when it's a notebook with at least one cell."""
+    found = read_notebook(file.data)
+    if found is not None:
+        return None if found["cells"] else "is empty"
+    if file.name.lower().endswith(".ipynb") or file.data.lstrip()[:1] == b"{":
+        return "won't open as a notebook"
+    return f"is {_kind(file)}, not the .ipynb notebook the question asked for"
+
+
+def _kind(file: UploadedFile) -> str:
+    head = file.data[:512].lstrip().lower()
+    if head.startswith(b"%pdf"):
+        return "a PDF"
+    if head.startswith((b"<!doctype html", b"<html")):
+        return "an HTML file"
+    suffix = PurePosixPath(file.name).suffix.lower()
+    return _KINDS.get(suffix, f"a {suffix} file" if suffix else "a file with no extension")
+
+
+_KINDS = {".html": "an HTML file", ".htm": "an HTML file", ".pdf": "a PDF", ".py": "a .py file",
+          ".docx": "a Word document", ".doc": "a Word document", ".zip": "a zip file"}
+
+
+def first_name(student: Student) -> str:
+    _last, comma, first = student.sortable_name.partition(",")
+    return first.strip() if comma and first.strip() else student.name.split()[0]
+
+
+def reply_by(commented: datetime) -> datetime:
+    """The last moment of the Fix window: the end of the day, Eastern, 7 days after the comment."""
+    day = (commented.astimezone(EASTERN) + FIX_WINDOW).date()
+    return datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=EASTERN)
+
+
+def wrong_file_comment(
+    student: Student, quiz: QuizRun, question: UploadQuestion, file_name: str, problem: str, now: datetime
+) -> str:
+    deadline = reply_by(now)
+    lab = f"Week {question.week} Lab notebook" if question.week is not None else "lab notebook"
+    noun = "notebook" if problem == "is empty" else "file"
+    return (
+        f"Hi {first_name(student)},\n\n"
+        f"For question {question.number} on the {quiz.title}, the {noun} you uploaded ({file_name}) {problem}, "
+        "so that question is a zero for now.\n\n"
+        f"Reply to this comment with your {lab} (.ipynb) attached by {deadline:%A, %B} {deadline.day}, "
+        "and I'll give you the point.\n\n"
+        "Thanks,\nBrad"
+    )
+
+
+# --- the report ---
+
+LABELS = {  # each outcome's line in the report, in report order; True: one line per student
+    POINT: ("Point", False),
+    ZERO_WITH_COMMENT: ("Zero, wrong file", True),
+    ZERO_NO_FILE: ("Zero, no file", False),
+    HELD_STARTER: ("Held, unchanged starter", True),
+    HELD_IDENTICAL: ("Held, identical notebooks", True),
+    FIX_ACCEPTED: ("Fix accepted", True),
+    FIX_LATE: ("Fix sent after the window", True),
+    FIX_BAD: ("Fix still the wrong file", True),
+    AWAITING_FIX: ("Waiting for a fix", True),
+}
+
+
+def _points(points: float) -> str:
+    return f"{points:g} pt" if points == 1 else f"{points:g} pts"
+
+
+def _question_lines(found: list[Outcome], runs: list[QuizRun], number: int) -> list[str]:
+    q = found[0].question
+    lab = f": Week {q.week} Lab" if q.week is not None else ""
+    lines = [f"### Question {number}{lab} ({_points(q.points)})", ""]
+    for kind, (label, each) in LABELS.items():
+        mine = [o for o in found if o.kind == kind]
+        if not mine:
+            continue
+        if each:
+            lines += [f"- {label} ({len(mine)}):", *(f"  - {_who(o)}: {o.detail}" for o in mine)]
+        else:
+            lines.append(f"- {label} ({len(mine)}): {', '.join(_who(o) for o in mine)}")
+    notes: dict[str, list[str]] = {}
+    for run in runs:
+        for rq in run.questions:
+            if rq.number == number and rq.starter is None and rq.starter_note:
+                notes.setdefault(rq.starter_note, []).append(run.course.section or run.course.short_name)
+    lines += [f"- Starter check skipped ({', '.join(where)}): {note}" for note, where in notes.items()]
+    return lines + [""]
+
+
+def render_markdown(check: UploadCheck, applied: bool) -> str:
+    labels = course_labels(check.courses)
+    out = [f"# Upload check, {stamp(check.now)}", ""]
+    out += ["Applied: the scores and comments below were written to Canvas." if applied else
+            "Preview: nothing was written to Canvas. Run `canvas upload-check --apply` to write the scores and comments below.",
+            "", f"Courses: {', '.join(labels[c.id] for c in check.courses) or 'none'}.", ""]
+    groups: dict[tuple[Any, ...], list[Outcome]] = {}
+    runs: dict[tuple[Any, ...], list[QuizRun]] = {}
+    for run in check.quizzes:
+        runs.setdefault((offering_key(run.course), run.title), []).append(run)
+    for o in check.outcomes:
+        groups.setdefault((offering_key(o.quiz.course), o.quiz.title), []).append(o)
+    if not groups:
+        out += ["No upload questions to score.", ""]
+    for key, found in groups.items():
+        course = found[0].quiz.course
+        out += [f"## {course.offering or course.short_name}: {found[0].quiz.title}", ""]
+        for number in dict.fromkeys(o.question.number for o in found):
+            out += _question_lines([o for o in found if o.question.number == number], runs[key], number)
+    commented = [o for o in check.outcomes if o.comment]
+    if commented:
+        out += ["## Comments", ""]
+        for o in commented:
+            out += [f"### {_who(o)}: {o.quiz.title}, question {o.question.number}", "", o.comment, ""]
+    if check.write_errors:
+        out += ["## Writes that failed", "", *(f"- {e}" for e in check.write_errors), ""]
+    if check.failed:
+        out += ["## Not checked", "", *(f"- {labels[c.id]}: {error}" for c, error in check.failed), ""]
+    return "\n".join(out).rstrip() + "\n"
+
+
+def report_name(now: datetime, partial: bool) -> str:
+    local = now.astimezone(EASTERN)
+    name = f"{local:%Y-%m-%d-%H%M}"
+    return f"{name}-partial.md" if partial else f"{name}.md"
+
+
+def render_json(check: UploadCheck, applied: bool, report: str | None, local: Path | None, partial: bool) -> str:
+    labels = course_labels(check.courses)
+    return json.dumps({
+        "report": report,
+        "local": str(local) if local else None,
+        "partial": partial,
+        "applied": applied,
+        "now": check.now.isoformat(),
+        "courses": [labels[c.id] for c in check.courses],
+        "outcomes": [{
+            "course": labels.get(o.quiz.course.id, o.quiz.course.short_name), "quiz": o.quiz.title,
+            "assignment_id": o.quiz.assignment_id, "question": o.question.number,
+            "student": o.taker.student.name, "user_id": o.taker.student.id, "kind": o.kind, "score": o.score,
+            "detail": o.detail, "comment": o.comment,
+        } for o in check.outcomes],
+        "not_checked": [{"course": labels[c.id], "error": error} for c, error in check.failed],
+        "markdown": render_markdown(check, applied),
+    }, indent=2)

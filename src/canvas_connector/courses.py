@@ -71,6 +71,11 @@ class Course:
         return f"{self.qualified_name} (Canvas id {self.id}): {self.name}"
 
 
+def offering_key(course: Course) -> tuple[str | None, str | None, str | None]:
+    """The Courses of one Offering that run together: same Term, course number and Part of term."""
+    return (course.term, course.offering, course.part_of_term)
+
+
 def parse_course(raw: dict[str, Any]) -> Course | None:
     """Read a Canvas course record; None if it is neither a Term Course nor a Sandbox."""
     name = str(raw.get("name") or "")

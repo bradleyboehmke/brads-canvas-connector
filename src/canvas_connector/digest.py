@@ -128,7 +128,7 @@ def report_name(now: datetime, partial: bool) -> str:
 # --- Rendering ---
 
 
-def _stamp(moment: datetime) -> str:
+def stamp(moment: datetime) -> str:
     local = moment.astimezone(EASTERN)
     return f"{local:%a %b} {local.day}, {local.year} {local.hour % 12 or 12}:{local:%M %p} ET"
 
@@ -206,7 +206,7 @@ def _item_lines(sid: str, item: Item) -> list[str]:
 def render_markdown(digest: Digest) -> str:
     labels = course_labels(digest.courses)
     names = ", ".join(labels[c.id] for c in digest.courses) or "none"
-    out = [f"# Daily digest, {_stamp(digest.end)}", "", f"Since {_stamp(digest.start)}. Courses: {names}.", ""]
+    out = [f"# Daily digest, {stamp(digest.end)}", "", f"Since {stamp(digest.start)}. Courses: {names}.", ""]
     for heading, groups in _numbered(digest):
         out += [f"## {heading}", ""]
         if not groups:

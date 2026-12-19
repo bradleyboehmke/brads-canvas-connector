@@ -117,6 +117,10 @@ class _Group:
         return f"{self.tag(cw)} " if cw is not None and len(self.weeks) > 1 else ""
 
     @property
+    def all_word(self) -> str:
+        return "both" if len(self.weeks) == 2 else "all"
+
+    @property
     def checked(self) -> list[CourseWeek]:
         return [cw for cw in self.weeks if not cw.error]
 
@@ -125,17 +129,18 @@ class _Group:
         if len(self.weeks) == 1:
             return ""
         if len(weeks) == len(self.weeks):
-            return f" ({'both' if len(self.weeks) == 2 else 'all'})"
+            return f" ({self.all_word})"
         return ": " + ", ".join(self.tag(cw) for cw in weeks)
 
-    def merged(self, values: dict[int, str]) -> str:
+    def merged(self, values: dict[int, str], counts: bool = False) -> str:
         """One value for the Offering: alone for a single Course; marked "both"
-        (or "all") when every Course has the same one; else each Course's own."""
+        (or "all"), or "each" for counts, when every Course has the same one;
+        else each Course's own."""
         if len(self.weeks) == 1:
             return next(iter(values.values()))
         distinct = set(values.values())
         if len(values) == len(self.weeks) and len(distinct) == 1:
-            return f"{distinct.pop()} ({'both' if len(self.weeks) == 2 else 'all'})"
+            return f"{distinct.pop()} ({'each' if counts else self.all_word})"
         return "; ".join(f"{self.tag(cw)} {values[cw.course.id]}" for cw in self.weeks if cw.course.id in values)
 
 
@@ -158,7 +163,7 @@ def _groups(weeks: Sequence[CourseWeek]) -> list[_Group]:
 
 
 def _by_title(
-    group: _Group, keep: Callable[[Work], bool], value: Callable[[Work], str | None]
+    group: _Group, keep: Callable[[Work], bool], value: Callable[[Work], str | None], counts: bool = False
 ) -> list[tuple[datetime | None, str, str]]:
     """(earliest due, title, merged value) for each title kept in any Course, by due date."""
     found: dict[str, dict[int, str]] = {}
@@ -175,7 +180,7 @@ def _by_title(
             if w.title not in first_due or (w.due and (old is None or w.due < old)):
                 first_due[w.title] = w.due
     far = datetime.max.replace(tzinfo=EASTERN)
-    rows = [(first_due[t], t, group.merged(v)) for t, v in found.items()]
+    rows = [(first_due[t], t, group.merged(v, counts)) for t, v in found.items()]
     return sorted(rows, key=lambda r: (r[0] or far, r[1]))
 
 
@@ -264,7 +269,7 @@ def _backlog(group: _Group, week: WeekAhead) -> list[str]:
         return ", ".join(parts + ([f"{w.unreleased} not released"] if w.unreleased else []))
 
     lines = []
-    for due, title, v in _by_title(group, waiting, counts):
+    for due, title, v in _by_title(group, waiting, counts, counts=True):
         assert due is not None
         lines.append(f"- {title}, due {when(due)} ({(week.now - due).days} days ago): {v}")
     return lines
@@ -290,7 +295,7 @@ def _peer_reviews(group: _Group, week: WeekAhead) -> list[str]:
         assert w.peer_reviews is not None
         return f"{w.peer_reviews[0]} of {w.peer_reviews[1]} not done"
 
-    return [f"- {title}, due {when(due)}: {v}" for due, title, v in _by_title(group, owed, value) if due]
+    return [f"- {title}, due {when(due)}: {v}" for due, title, v in _by_title(group, owed, value, counts=True) if due]
 
 
 MISSING_FLAG = 2  # missing this many this term gets a student named
@@ -301,7 +306,7 @@ def _missing(group: _Group, week: WeekAhead) -> list[str]:
         return bool(w.missing) and w.due is not None and week.start - WEEK <= w.due < week.start
 
     lines = [f"- {title}, due {when(due)}: {v}"
-             for due, title, v in _by_title(group, last_week, lambda w: f"{len(w.missing)} missing") if due]
+             for due, title, v in _by_title(group, last_week, lambda w: f"{len(w.missing)} missing", counts=True) if due]
     named: dict[int, str] = {}
     for cw in group.checked:
         counts: dict[Student, int] = {}

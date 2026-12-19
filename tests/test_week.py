@@ -177,7 +177,7 @@ def test_missing_students_are_named_per_course() -> None:
     weeks = [CourseWeek(C1, [work("Quiz 1", et(1, 1, 23, 59), missing=(ADA,)), work("Quiz 2", et(1, 8, 23, 59), missing=(ADA,))]),
              CourseWeek(C2, [work("Quiz 1", et(1, 1, 23, 59)), work("Quiz 2", et(1, 8, 23, 59), missing=(GRACE,))])]
     missing = section(report(*weeks), "Missing work last week")
-    assert "- Quiz 2, due Fri Jan 8 11:59 PM: 1 missing (both)" in missing
+    assert "- Quiz 2, due Fri Jan 8 11:59 PM: 1 missing (each)" in missing
     assert "- Missing 2 or more this term: 001 Ada Lovelace (2)" in missing and "Grace" not in missing
 
 

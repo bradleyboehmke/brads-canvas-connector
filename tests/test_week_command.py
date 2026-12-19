@@ -148,9 +148,9 @@ def test_the_report_shows_what_canvas_holds(tmp_path: Path) -> None:
     assert "- Homework 2 due dates differ: 001 Wed Jan 13 11:59 PM; 002 Thu Jan 14 11:59 PM" in report
     assert '- Homework 2 (due Wed Jan 13 11:59 PM) is hidden from students: in module "Week 2", locked until Fri Jan 15 8:00 AM (both)' in report
     assert "- No announcement posts next week, Mon Jan 18 to Sun Jan 24 (both)" in report
-    assert "- Homework 1, due Mon Jan 4 11:59 PM (8 days ago): 6 to grade, 1 not released (both)" in report
-    assert "- Week 1 Quiz, due Fri Jan 8 11:59 PM: 1 of 2 not done (both)" in report
-    assert "- Week 1 Quiz, due Fri Jan 8 11:59 PM: 1 missing (both)" in report
+    assert "- Homework 1, due Mon Jan 4 11:59 PM (8 days ago): 6 to grade, 1 not released (each)" in report
+    assert "- Week 1 Quiz, due Fri Jan 8 11:59 PM: 1 of 2 not done (each)" in report
+    assert "- Week 1 Quiz, due Fri Jan 8 11:59 PM: 1 missing (each)" in report
     assert "- Week 2 overview: Mon Jan 11 9:00 AM, posted (both)" in report
     assert "- 001 Ada Lovelace, overdue 5 days: Where is lab 2? (clear id: 720)" in report
     assert "- 002 unread message from Grace Hopper, Sat Jan 9 8:00 AM: Grades" in report and "Just now" not in report
@@ -234,3 +234,38 @@ def test_desk_save_puts_a_triage_file_beside_its_report(tmp_path: Path) -> None:
     assert saved(fake)["2027-01-11-triage.md"] == (42, "# Week ahead triage\n")
     assert (tmp_path / "week" / "2027-01-11-triage.md").read_text() == "# Week ahead triage\n"
     assert "course-desk/week/2027-01-11-triage.md" in result.output
+
+
+DECEMBER = datetime(2026, 12, 19, 15, 0, tzinfo=timezone.utc)  # fall is over, spring not yet published
+FALL = [{"id": 1800001, "name": "(26FS-Full) DATA MINING AND ANALYSIS (001)", "course_code": "2268-1_22BANA4080001",
+         "workflow_state": "available"}]
+
+
+def in_december(fake: FakeCanvas, *args: str) -> Result:
+    fake.routes["/courses"] = FALL + [{**c, "workflow_state": "unpublished"} for c in COURSES]
+    return CliRunner().invoke(cli, list(args), obj={"client": fake.client(), "now": DECEMBER}, env={"CANVAS_DATA_DIR": None})
+
+
+def test_todo_add_goes_to_the_courses_of_the_term_its_date_falls_in() -> None:
+    fake = fake_canvas()
+    fake.routes["POST /planner_notes"] = lambda r: httpx.Response(200, json={"id": 80, **json.loads(r.content)})
+    result = in_december(fake, "todo", "add", "Place unassigned students in teams", "--date", "2027-02-08", "--course", "bana4080")
+    assert result.exit_code == 0, result.output
+    assert [json.loads(r.content)["course_id"] for r in writes(fake)] == [1932720, 1932740]
+
+
+def test_todo_list_and_done_see_todos_for_a_term_not_yet_started() -> None:
+    fake = fake_canvas()
+    listed = in_december(fake, "todo", "list")
+    assert "[id 5] Fri Jan 15" in listed.output, listed.output
+    fake.routes["POST /planner/overrides"] = {"id": 71}
+    fake.routes["PUT /planner/overrides/70"] = {"id": 70}
+    assert in_december(fake, "todo", "done", "5").exit_code == 0
+
+
+def test_a_course_graphql_cannot_find_is_not_checked() -> None:
+    fake = fake_canvas()
+    fake.routes["POST /api/graphql"] = {"data": {"course": None}}
+    result = run(fake, None, "week")
+    assert result.exit_code == 0, result.output
+    assert "- 001 was not checked:" in saved(fake)["2027-01-11.md"][1]

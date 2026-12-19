@@ -5,13 +5,13 @@ disable-model-invocation: true
 argument-hint: "[--week DATE] [--course NAME] [--term TERM]"
 ---
 
-Turn the Week ahead into a short plan Brad can work from on Monday. The vocabulary (Week ahead, Offering, Grading backlog, To-do, Released, Student data) is in the repo's `GLOSSARY.md`. Nothing is posted, published or changed in a Course.
+Turn the Week ahead into a short plan Brad can work from on Monday. The vocabulary (Week ahead, Offering, Grading backlog, To-do, Released, Student data) is in the repo's `GLOSSARY.md`. Nothing is Released, sent to students or changed in a Course.
 
 ## Ground rules
 
 - **Student data stays in its folder.** The report and the triage live in `course-desk/week/` in Brad's own Canvas files, with copies in `$CANVAS_DATA_DIR/week/` when that's set (ADR 0005). Repos and memory get only what identifies no student.
 - **Nothing reaches students.** Draft announcements stay in the triage file. Posting one is a separate request: run `canvas announce <course> <file> --dry-run` and show Brad the full text first. A change to one section of an Offering goes to the other section too.
-- **Fixes are Brad's call.** The report points out hidden items, out-of-step dates and gaps. Don't publish, move dates or post anything to fix them.
+- **Fixes are Brad's call.** The report points out hidden items, out-of-step dates and gaps. Don't Release items, move dates or send announcements to fix them.
 
 ## Steps
 

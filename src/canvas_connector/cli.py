@@ -16,7 +16,7 @@ from canvas_connector.announcements import Announcement, parse_post_time, recipi
 from canvas_connector.assignments import Assignment, Criterion, find_assignment, list_assignments
 from canvas_connector.client import CanvasClient, CanvasError, ConfigError
 from canvas_connector.content import PlannedPush, plan_push, plan_release, send_push, send_release
-from canvas_connector.courses import EASTERN, Course, CourseCatalog
+from canvas_connector.courses import EASTERN, Course, CourseCatalog, term_of
 from canvas_connector.gradebook import download_gradebook, plan_score_upload
 from canvas_connector.grading import (
     PlannedGrade,
@@ -1345,16 +1345,19 @@ def todo() -> None:
 @term_option
 @pass_context
 def todo_add(context: CommandContext, title: str, day: str | None, course_name: str | None, term: str | None) -> None:
-    """Add a To-do."""
+    """Add a To-do. With --course and --date, the Course is found in the Term
+    the date falls in (Feb 8, 2027 is in 27SS), even before that Term is published."""
     when = parse_day(day, "--date") if day else None
+    term = term or (term_of(when) if when else None)
     targets: list[Course | None] = list(context.catalog.resolve(course_name, term)) if course_name else [None]
     for course in targets:
         made = td.add_todo(context.client, title, when, course)
         click.echo(f"Added To-do {made.id}: {title}{f' on {when}' if when else ''}{f' for {course.short_name}' if course else ''}")
 
 
-def open_todo_groups(context: CommandContext, term: str | None) -> list[list[td.Todo]]:
-    return td.group_todos(td.list_todos(context.client, context.catalog.active(context.now, term)))
+def todo_groups(context: CommandContext) -> list[list[td.Todo]]:
+    """Every To-do, in any Term (one for a Term not yet started included), grouped."""
+    return td.group_todos(td.list_todos(context.client, context.catalog.every_term()))
 
 
 def describe_todo(notes: list[td.Todo]) -> str:
@@ -1365,11 +1368,10 @@ def describe_todo(notes: list[td.Todo]) -> str:
 
 
 @todo.command("list")
-@term_option
 @pass_context
-def todo_list(context: CommandContext, term: str | None) -> None:
-    """List the To-dos not yet done, for active Courses and no Course, by date."""
-    groups = [g for g in open_todo_groups(context, term) if not all(n.done for n in g)]
+def todo_list(context: CommandContext) -> None:
+    """List the To-dos not yet done, by date."""
+    groups = [g for g in todo_groups(context) if not all(n.done for n in g)]
     groups.sort(key=lambda g: (g[0].day or date.max, g[0].id))
     for notes in groups:
         click.echo(describe_todo(notes))
@@ -1379,12 +1381,11 @@ def todo_list(context: CommandContext, term: str | None) -> None:
 
 @todo.command("done")
 @click.argument("todo_ids", nargs=-1, required=True, type=int)
-@term_option
 @pass_context
-def todo_done(context: CommandContext, todo_ids: tuple[int, ...], term: str | None) -> None:
+def todo_done(context: CommandContext, todo_ids: tuple[int, ...]) -> None:
     """Mark To-dos done. TODO_IDS are the ids `canvas todo list` and the Week
     ahead show; a To-do made for an Offering is marked done in every Course."""
-    groups = open_todo_groups(context, term)
+    groups = todo_groups(context)
     chosen = [next((g for g in groups if any(n.id == i for n in g)), None) for i in todo_ids]
     unknown = [str(i) for i, g in zip(todo_ids, chosen) if g is None]
     if unknown:

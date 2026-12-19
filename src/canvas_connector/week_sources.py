@@ -92,7 +92,10 @@ def _submissions(
     missing: dict[int, list[Student]] = {}
     after: str | None = None
     while True:
-        found = client.graphql(SUBMISSIONS_QUERY, {"course": str(course.id), "after": after})["course"]["submissionsConnection"]
+        data = client.graphql(SUBMISSIONS_QUERY, {"course": str(course.id), "after": after})
+        if not data.get("course"):
+            raise CanvasError(f"Canvas found no submissions for {course.short_name}.")
+        found = data["course"]["submissionsConnection"]
         for s in found["nodes"]:
             aid, uid = int(s["assignment"]["_id"]), int(s["user"]["_id"])
             if s.get("excused") or uid not in students:

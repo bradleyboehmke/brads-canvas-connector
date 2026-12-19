@@ -29,6 +29,10 @@ class CanvasNotFound(CanvasError):
     """Canvas has no such resource."""
 
 
+class CanvasUnavailable(CanvasError):
+    """Canvas answered 503: the resource isn't ready yet, so try again shortly."""
+
+
 class ConfigError(Exception):
     """The connector is not configured: an environment variable is missing."""
 
@@ -49,6 +53,7 @@ class CanvasClient:
             timeout=30.0,
         )
         self._sleep = sleep
+        self.web_url = base_url.rstrip("/")  # Canvas's address in a browser, for links
         self._graphql_url = base_url.rstrip("/") + "/api/graphql"
 
     @classmethod
@@ -100,13 +105,15 @@ class CanvasClient:
         Canvas's redirect to where the file is stored."""
         return self._request("GET", url, follow_redirects=True).content
 
-    def send_file(self, path: str, name: str, data: bytes, content_type: str, folder_id: int) -> dict[str, Any]:
+    def send_file(
+        self, path: str, name: str, data: bytes, content_type: str, folder_id: int, on_duplicate: str = "rename"
+    ) -> dict[str, Any]:
         """Send a file into a Canvas folder, e.g. ``path="/courses/1/files"``,
         and return the new file. Canvas hands back a storage address for the
         bytes; the API token is never sent there."""
         ticket = self.post(
             path,
-            {"name": name, "size": len(data), "content_type": content_type, "parent_folder_id": folder_id, "on_duplicate": "rename"},
+            {"name": name, "size": len(data), "content_type": content_type, "parent_folder_id": folder_id, "on_duplicate": on_duplicate},
         )
         request = self._http.build_request("POST", ticket["upload_url"], data=ticket.get("upload_params", {}), files={"file": (name, data, content_type)})
         del request.headers["Authorization"]
@@ -162,6 +169,8 @@ class CanvasClient:
             )
         if response.status_code == 404:
             raise CanvasNotFound(f"Canvas returned 404 for {url}: {_error_message(response)}")
+        if response.status_code == 503:
+            raise CanvasUnavailable(f"Canvas returned 503 for {url}: {_error_message(response)}")
         if response.is_error:
             raise CanvasError(f"Canvas returned {response.status_code} for {url}: {_error_message(response)}")
         return response

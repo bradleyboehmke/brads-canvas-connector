@@ -1340,19 +1340,19 @@ def todo() -> None:
 
 @todo.command("add")
 @click.argument("title")
-@click.option("--date", "day", metavar="DATE", help="The day it's due, e.g. 2027-02-08. Leave out for no date.")
+@click.option("--date", "day", metavar="DATE", required=True, help="The day it's due, e.g. 2027-02-08 (Canvas needs one).")
 @click.option("--course", "course_name", metavar="NAME", help="A Course, or an Offering for one note per Course.")
 @term_option
 @pass_context
-def todo_add(context: CommandContext, title: str, day: str | None, course_name: str | None, term: str | None) -> None:
-    """Add a To-do. With --course and --date, the Course is found in the Term
-    the date falls in (Feb 8, 2027 is in 27SS), even before that Term is published."""
-    when = parse_day(day, "--date") if day else None
-    term = term or (term_of(when) if when else None)
+def todo_add(context: CommandContext, title: str, day: str, course_name: str | None, term: str | None) -> None:
+    """Add a To-do. With --course, the Course is found in the Term the date
+    falls in (Feb 8, 2027 is in 27SS), even before that Term is published."""
+    when = parse_day(day, "--date")
+    term = term or term_of(when)
     targets: list[Course | None] = list(context.catalog.resolve(course_name, term)) if course_name else [None]
     for course in targets:
         made = td.add_todo(context.client, title, when, course)
-        click.echo(f"Added To-do {made.id}: {title}{f' on {when}' if when else ''}{f' for {course.short_name}' if course else ''}")
+        click.echo(f"Added To-do {made.id}: {title} on {when}{f' for {course.short_name}' if course else ''}")
 
 
 def todo_groups(context: CommandContext) -> list[list[td.Todo]]:

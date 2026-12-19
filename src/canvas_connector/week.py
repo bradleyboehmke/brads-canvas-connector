@@ -220,16 +220,18 @@ def _span(start: datetime) -> str:
 
 def gaps(group_weeks: Sequence[CourseWeek], week: WeekAhead) -> list[tuple[str, datetime, list[CourseWeek]]]:
     """("this week" | "next week", its Monday, Courses with no announcement posting that week).
-    A Course with nothing due by the end of the week after is still to start, so it has no gap yet."""
+    A Course with nothing due by the end of the week after hasn't started, and
+    one with nothing due from that week on has ended, so neither has a gap."""
     found = []
     for name, start in (("this week", week.start), ("next week", week.end)):
         end = week_bounds(start.astimezone(EASTERN).date())[1]
 
-        def started(cw: CourseWeek) -> bool:
-            return any(w.due is not None and w.due < end + WEEK for w in cw.work)
+        def running(cw: CourseWeek) -> bool:
+            dues = [w.due for w in cw.work if w.due is not None]
+            return any(d < end + WEEK for d in dues) and any(d >= start for d in dues)
 
         quiet = [cw for cw in group_weeks
-                 if not cw.error and started(cw) and not any(start <= a.when < end for a in cw.announcements)]
+                 if not cw.error and running(cw) and not any(start <= a.when < end for a in cw.announcements)]
         if quiet:
             found.append((name, start, quiet))
     return found

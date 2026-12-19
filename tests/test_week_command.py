@@ -44,12 +44,14 @@ def course_routes(cid: int, homework_2_due: str = "2027-01-14T04:59:00Z") -> dic
     return {
         f"/courses/{cid}/users": users,
         f"/courses/{cid}/assignments": [
-            {"id": 300, "name": "Homework 1", "due_at": "2027-01-05T04:59:00Z", "published": True, "needs_grading_count": 6,
+            {"id": 300, "name": " Homework 1 ", "due_at": "2027-01-05T04:59:00Z", "published": True, "needs_grading_count": 6,
              "html_url": f"https://canvas.example.edu/courses/{cid}/assignments/300"},
             {"id": 301, "name": "Week 1 Quiz", "due_at": "2027-01-09T04:59:00Z", "published": True, "needs_grading_count": 0,
              "quiz_id": 77, "peer_reviews": True, "html_url": f"https://canvas.example.edu/courses/{cid}/assignments/301"},
             {"id": 302, "name": "Homework 2", "due_at": homework_2_due, "published": True, "needs_grading_count": 0,
              "html_url": f"https://canvas.example.edu/courses/{cid}/assignments/302"},
+            {"id": 303, "name": "Final Project", "due_at": "2027-05-01T03:59:00Z", "published": True, "needs_grading_count": 0,
+             "html_url": f"https://canvas.example.edu/courses/{cid}/assignments/303"},
         ],
         f"/courses/{cid}/assignments/301/peer_reviews": [
             {"assessor_id": 11, "user_id": 12, "workflow_state": "assigned"},
@@ -189,11 +191,17 @@ def test_todo_add_for_an_offering_makes_one_note_per_course(tmp_path: Path) -> N
     assert "bana4080-001" in result.output and "bana4080-002" in result.output
 
 
-def test_todo_add_without_a_course_or_date(tmp_path: Path) -> None:
+def test_todo_add_without_a_course(tmp_path: Path) -> None:
     fake = fake_canvas()
     fake.routes["POST /planner_notes"] = lambda r: httpx.Response(200, json={"id": 81, **json.loads(r.content)})
-    run(fake, None, "todo", "add", "Read the TA guide")
-    assert [json.loads(r.content) for r in writes(fake)] == [{"title": "Read the TA guide"}]
+    run(fake, None, "todo", "add", "Read the TA guide", "--date", "2027-01-08")
+    assert [json.loads(r.content) for r in writes(fake)] == [{"title": "Read the TA guide", "todo_date": "2027-01-08T12:00:00-05:00"}]
+
+
+def test_todo_add_needs_a_date_because_canvas_requires_one(tmp_path: Path) -> None:
+    fake = fake_canvas()
+    result = run(fake, None, "todo", "add", "Read the TA guide")
+    assert result.exit_code != 0 and "--date" in result.output and writes(fake) == []
 
 
 def test_todo_done_marks_every_note_of_the_group(tmp_path: Path) -> None:

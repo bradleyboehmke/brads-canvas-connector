@@ -44,7 +44,7 @@ def gather_course(
             peer = None
             if a.get("peer_reviews") and due is not None and start - WEEK <= due < end:
                 peer = _peer_reviews(client, course, aid)
-            work.append(Work(aid, str(a.get("name") or f"Assignment {aid}"), due, str(a.get("html_url") or ""),
+            work.append(Work(aid, str(a.get("name") or f"Assignment {aid}").strip(), due, str(a.get("html_url") or ""),
                              hidden=hidden.get(aid, ""), needs_grading=int(a.get("needs_grading_count") or 0),
                              unreleased=unreleased.get(aid, 0), peer_reviews=peer, missing=tuple(missing.get(aid, []))))
         return CourseWeek(course, work, _announcements(client, course),
@@ -119,7 +119,7 @@ def _announcements(client: CanvasClient, course: Course) -> list[Posting]:
     for a in client.get_all(f"/courses/{course.id}/discussion_topics", {"only_announcements": "true"}):
         moment = a.get("delayed_post_at") or a.get("posted_at")
         if moment:
-            found.append(Posting(str(a.get("title") or ""), parse_time(moment), str(a.get("html_url") or "")))
+            found.append(Posting(str(a.get("title") or "").strip(), parse_time(moment), str(a.get("html_url") or "")))
     return found
 
 

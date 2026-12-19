@@ -1347,7 +1347,7 @@ def upload_check(
     as_json: bool,
 ) -> None:
     """The Upload check: score each due homework quiz's notebook upload
-    questions. A notebook with cells earns the points; a wrong file gets a zero
+    questions. A notebook with a code cell earns the points; a wrong file gets a zero
     and a comment asking for the .ipynb within the 7-day Fix window; no file
     gets a zero. Unchanged starters and identical notebooks are held for you.
     Questions that already have a score are never changed. Previews by

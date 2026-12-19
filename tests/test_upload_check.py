@@ -305,3 +305,11 @@ def test_one_notebook_in_a_reply_fixes_one_question_not_two() -> None:
     two_files = Taker(ADA, 911, 1, one_file.answers, (*asked, reply(et(1, 27, 9), GOOD, GOOD)))
     found = plan_check([QuizRun(C1, q.assignment_id, q.quiz_id, q.title, q.questions, [two_files])], ME, et(1, 28, 9)).outcomes
     assert [(o.kind, o.question.number) for o in found] == [("fix_accepted", 12), ("fix_accepted", 13)]
+
+
+def test_a_notebook_with_only_markdown_cells_has_no_code_and_scores_zero() -> None:
+    found = one(quiz(taker(ADA, (UploadedFile("lab2.ipynb", notebook(markdown=("My answers",))),))))
+    assert (found.kind, found.score) == ("zero_with_comment", 0)
+    assert found.comment.split("\n\n")[1] == (
+        "For question 12 on the Week 2 Homework Quiz, the notebook you uploaded (lab2.ipynb) has no code cells, "
+        "so that question is a zero for now.")

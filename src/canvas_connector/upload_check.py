@@ -1,6 +1,6 @@
 """The Upload check: after a homework due date, score each quiz's notebook
 upload questions. A file that opens as a Jupyter notebook with at least one
-cell earns the question's points; a wrong file scores zero and gets a comment
+code cell earns the question's points; a wrong file scores zero and gets a comment
 asking for the notebook within the Fix window; no file scores zero. The
 sources gather each quiz from Canvas; this module plans what to do and renders
 the report, without calling Canvas."""
@@ -29,6 +29,8 @@ HELD_STARTER = "held_starter"
 HELD_IDENTICAL = "held_identical"
 FIX_THANKS = "Got it, thanks!\nBrad"
 FIX_WINDOW = timedelta(days=7)
+EMPTY = "is empty"  # a notebook with no cells
+NO_CODE = "has no code cells"  # a notebook with only markdown or raw cells
 
 
 @dataclass(frozen=True)
@@ -281,10 +283,13 @@ def day(moment: datetime) -> str:
 
 def wrong_file(file: UploadedFile) -> str | None:
     """What's wrong with a file as a notebook, worded to follow "the file you
-    uploaded (name) ...", or None when it's a notebook with at least one cell."""
+    uploaded (name) ...", or None when it's a notebook with at least one code cell."""
     found = read_notebook(file.data)
     if found is not None:
-        return None if found["cells"] else "is empty"
+        if not found["cells"]:
+            return EMPTY
+        code = any(isinstance(c, dict) and c.get("cell_type") == "code" for c in found["cells"])
+        return None if code else NO_CODE
     if file.name.lower().endswith(".ipynb") or file.data.lstrip()[:1] == b"{":
         return "won't open as a notebook"
     return f"is {_kind(file)}, not the .ipynb notebook the question asked for"
@@ -320,7 +325,7 @@ def wrong_file_comment(
 ) -> str:
     deadline = reply_by(now)
     lab = f"Week {question.week} Lab notebook" if question.week is not None else "lab notebook"
-    noun = "notebook" if problem == "is empty" else "file"
+    noun = "notebook" if problem in (EMPTY, NO_CODE) else "file"
     return (
         f"Hi {first_name(student)},\n\n"
         f"For question {question.number} on the {quiz.title}, the {noun} you uploaded ({file_name}) {problem}, "

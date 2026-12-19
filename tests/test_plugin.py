@@ -64,10 +64,13 @@ def test_every_canvas_command_a_skill_runs_exists_with_its_options(skill: Path) 
         words = line.split()
         command = cli.commands.get(words[1]) if len(words) > 1 else None
         assert isinstance(command, click.Command), f"{skill.parent.name}: no command in `{line}`"
+        rest = words[2:]
+        while isinstance(command, click.Group) and rest and rest[0] in command.commands:  # e.g. `canvas desk save`
+            command, rest = command.commands[rest[0]], rest[1:]
         options = {opt for param in command.params for opt in param.opts}
-        for word in words[2:]:
+        for word in rest:
             if word.startswith("--"):
-                assert word in options, f"{skill.parent.name}: `{line}` uses {word}, which {words[1]} lacks"
+                assert word in options, f"{skill.parent.name}: `{line}` uses {word}, which {command.name} lacks"
 
 
 def test_the_voice_skill_loads_on_its_own_whenever_claude_writes_for_students() -> None:

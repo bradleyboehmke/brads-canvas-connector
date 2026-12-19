@@ -9,13 +9,13 @@ Turn what came in since the last Digest into one short triage Brad can act on. T
 
 ## Ground rules
 
-- **Student data stays in its folder.** The report and the triage go in `$CANVAS_DATA_DIR/digest/`. Repos and memory get only what identifies no student.
+- **Student data stays in its folder.** The report and the triage live in `course-desk/digest/` in Brad's own Canvas files, with copies in `$CANVAS_DATA_DIR/digest/` when that's set (ADR 0005). Repos and memory get only what identifies no student.
 - **Nothing reaches students.** Draft replies stay in the triage file. If Brad asks to post one, that is a separate request: show him the full text first.
 - **Item ids are the report's.** Refer to items by their ids (`I2`, `U3`), so Brad can find each one in the report.
 
 ## Steps
 
-1. **Run the Digest.** Run `canvas digest --json` with any arguments Brad passed, and read the JSON. `report` is the report's path; when `partial` is true (`--since`, `--course` or `--term`), the Digest's memory wasn't updated, so mention that to Brad. Done when you have the JSON and its `report` path.
+1. **Run the Digest.** Run `canvas digest --json` with any arguments Brad passed, and read the JSON. `report` is the report's path in Brad's Canvas files and `local` its local copy (null when `CANVAS_DATA_DIR` isn't set); when `partial` is true (`--since`, `--course` or `--term`), the Digest's memory wasn't updated, so mention that to Brad. Done when you have the JSON and its `report` path.
 
 2. **Sort every item** into one of three groups:
    - **Needs Brad:** grades, extensions, accommodations, personal or sensitive matters, complaints, anything about policy or a decision only the instructor makes, and anything that reads as distress.
@@ -26,8 +26,8 @@ Turn what came in since the last Digest into one short triage Brad can act on. T
 
 3. **Draft replies.** For each "Needs Brad" item, draft a reply in his voice (the brads-voice skill). For each "The TA can take it" item, write a one-line suggested answer. Done when every item in those two groups has one.
 
-4. **Write the triage** to the report's path with `-triage` before `.md` (e.g. `2027-01-13-triage.md`, or `2027-01-13-partial-triage.md`): the three groups in that order, each item with its id, who, the Course, one line on what it is, its link, and its draft or suggested answer. Then show Brad the counts per group and the "Needs Brad" list with links. Done when the file is written and Brad has the summary.
+4. **Write the triage** as the report's file name with `-triage` before `.md` (e.g. `2027-01-13-triage.md`, or `2027-01-13-partial-triage.md`): the three groups in that order, each item with its id, who, the Course, one line on what it is, its link, and its draft or suggested answer. Write it beside `local` when there is one, otherwise in a scratch folder, then save it beside the report with `canvas desk save <file> --kind digest`. Then show Brad the counts per group and the "Needs Brad" list with links. Done when `canvas desk save` has printed the Canvas path and Brad has the summary.
 
 5. **Clear on request.** When Brad says to clear an item ("clear U3"), find its `entry_id` in the JSON and run `canvas digest clear <entry_id>`. Only "Still unanswered" items can be cleared.
 
-6. **Stop.** Nothing is posted.
+6. **Stop.** Nothing is posted. The only writes are the report and the triage, in Brad's own files.

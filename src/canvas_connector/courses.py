@@ -71,6 +71,11 @@ class Course:
         return f"{self.qualified_name} (Canvas id {self.id}): {self.name}"
 
 
+def offering_key(course: Course) -> tuple[str | None, str | None, str | None]:
+    """The Courses of one Offering that run together: same Term, course number and Part of term."""
+    return (course.term, course.offering, course.part_of_term)
+
+
 def parse_course(raw: dict[str, Any]) -> Course | None:
     """Read a Canvas course record; None if it is neither a Term Course nor a Sandbox."""
     name = str(raw.get("name") or "")
@@ -110,6 +115,15 @@ def term_is_active(term: str, today: date) -> bool:
     year = 2000 + int(term[:2])
     (m1, d1), (m2, d2) = window
     return date(year, m1, d1) <= today <= date(year, m2, d2)
+
+
+def term_of(day: date) -> str | None:
+    """The Term whose active season holds ``day`` (e.g. 27SS for Feb 8, 2027), if any."""
+    for season in ACTIVE_SEASONS:
+        term = f"{day.year % 100:02d}{season}"
+        if term_is_active(term, day):
+            return term
+    return None
 
 
 def term_sort_key(term: str) -> tuple[int, int]:
@@ -153,6 +167,10 @@ class CourseCatalog:
             today = now.astimezone(EASTERN).date()
             chosen = [c for c in real if term_is_active(c.term or "", today)]
         return sorted(chosen, key=lambda c: (c.qualified_name, c.id))
+
+    def every_term(self) -> list[Course]:
+        """Every Course in every Term, never Sandboxes."""
+        return sorted((c for c in self._courses if not c.is_sandbox and c.term), key=lambda c: (c.qualified_name, c.id))
 
     def courses(self, term: str | None = None) -> list[Course]:
         """The Term's Courses, sorted by name, followed by every Sandbox."""

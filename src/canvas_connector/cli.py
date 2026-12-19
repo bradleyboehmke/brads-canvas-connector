@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable, Sequence
-from datetime import datetime, tzinfo
+from datetime import date, datetime, tzinfo
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -16,7 +16,7 @@ from canvas_connector.announcements import Announcement, parse_post_time, recipi
 from canvas_connector.assignments import Assignment, Criterion, find_assignment, list_assignments
 from canvas_connector.client import CanvasClient, CanvasError, ConfigError
 from canvas_connector.content import PlannedPush, plan_push, plan_release, send_push, send_release
-from canvas_connector.courses import Course, CourseCatalog
+from canvas_connector.courses import EASTERN, Course, CourseCatalog, term_of
 from canvas_connector.gradebook import download_gradebook, plan_score_upload
 from canvas_connector.grading import (
     PlannedGrade,
@@ -33,10 +33,14 @@ from canvas_connector.grading import (
     split_header,
     write_blank_feedback,
 )
+from canvas_connector import course_desk as desk_store
 from canvas_connector import digest as dg
 from canvas_connector import digest_memory as dg_memory
 from canvas_connector import digest_sources as dg_sources
 from canvas_connector import notebooks as nb
+from canvas_connector import todos as td
+from canvas_connector import week as wk
+from canvas_connector import week_sources as wk_sources
 from canvas_connector import predictions as pr
 from canvas_connector.matches import DEFAULT_THRESHOLD, REPORT_FILE, Answer, find_matches, read_answers, report
 from canvas_connector.quiz_grading import (
@@ -1235,7 +1239,8 @@ def digest(
     """What came in since the last digest, from every active Course: inbox,
     Open Forum, other discussions, submission comments, tomorrow's
     announcements and roster changes. Reads Canvas without marking anything
-    read; the report goes to $CANVAS_DATA_DIR/digest/."""
+    read; the report goes to course-desk/digest/ in your Canvas files, with a
+    copy in $CANVAS_DATA_DIR/digest/ when that is set."""
     if ctx.invoked_subcommand is not None:
         return
     context: CommandContext = ctx.obj
@@ -1249,18 +1254,15 @@ def digest(
     start = dg.window_start(memory, dg.parse_since(since, now) if since else None, now)
     me = int(context.client.get("/users/self")["id"])
     found = dg.build_digest(context.client, courses, memory, start, now, me)
-    folder = student_data_folder(os.environ) / "digest"
-    folder.mkdir(parents=True, exist_ok=True)
-    path = dg.report_path(folder, now, partial)
-    path.write_text(dg.render_markdown(found))
+    saved = desk_store.save_report(context.client, os.environ, "digest", dg.report_name(now, partial), dg.render_markdown(found))
     if not partial:
         dg_memory.save_memory(context.client, dg.remember(memory, found, now))
     if as_json:
-        click.echo(dg.render_json(found, path, partial))
+        click.echo(dg.render_json(found, saved.canvas_path, partial, saved.local))
         return
     for kinds, heading, _prefix in dg.SECTIONS:
         click.echo(f"{heading}: {sum(1 for i in found.items if i.kind in kinds)}")
-    click.echo(f"Report: {path}")
+    echo_saved(saved)
     if partial:
         click.echo("Partial run (--since, --course or --term): the digest's memory was not updated.")
 
@@ -1290,6 +1292,136 @@ def digest_clear(context: CommandContext, entry_ids: tuple[int, ...]) -> None:
     dg_memory.save_memory(context.client, memory)
     for eid in entry_ids:
         click.echo(f"Cleared {eid} in {owner[eid].short_name}.")
+
+
+@cli.command()
+@click.option("--course", "course_names", multiple=True, metavar="NAME", help="Only this Course or Offering (repeatable).")
+@term_option
+@click.option("--week", "week_day", metavar="DATE", help="The week containing this date (2027-01-20) instead of this week.")
+@json_option
+@pass_context
+def week(context: CommandContext, course_names: tuple[str, ...], term: str | None, week_day: str | None, as_json: bool) -> None:
+    """The Week ahead, Monday to Sunday across every active Course: what needs a
+    fix, the grading backlog, what's due, announcements, peer reviews owed,
+    last week's missing work, what's still open and your To-dos. Reads Canvas
+    without changing it; the report goes to course-desk/week/ in your Canvas
+    files, with a copy in $CANVAS_DATA_DIR/week/ when that is set."""
+    now = context.now
+    partial = bool(course_names or term or week_day)
+    start, end = wk.week_bounds(parse_day(week_day, "--week") if week_day else now.astimezone(EASTERN).date())
+    if course_names:
+        courses = unique_courses(c for name in course_names for c in context.catalog.resolve(name, term))
+    else:
+        courses = context.catalog.active(now, term)
+    memory = dg_memory.load_memory(context.client)
+    me = int(context.client.get("/users/self")["id"])
+    weeks = [
+        wk_sources.gather_course(context.client, c, start, end, now,
+                                 set(memory.courses[c.id].cleared) if c.id in memory.courses else set())
+        for c in courses
+    ]
+    built = wk.build_week(weeks, td.list_todos(context.client, courses),
+                          wk_sources.unread_messages(context.client, me, now, courses), start, now)
+    saved = desk_store.save_report(context.client, os.environ, "week", wk.report_name(start, partial), wk.render_markdown(built))
+    if as_json:
+        click.echo(wk.render_json(built, saved.canvas_path, saved.local, partial))
+        return
+    for heading, groups in built.sections:
+        click.echo(f"{heading}: {sum(1 for _label, lines in groups for line in lines if line.startswith('- '))}")
+    echo_saved(saved)
+    if partial:
+        click.echo("Partial run (--course, --term or --week): saved under its own name.")
+
+
+@cli.group()
+def todo() -> None:
+    """Your To-dos: dated reminders kept as Canvas planner notes, which students never see."""
+
+
+@todo.command("add")
+@click.argument("title")
+@click.option("--date", "day", metavar="DATE", required=True, help="The day it's due, e.g. 2027-02-08 (Canvas needs one).")
+@click.option("--course", "course_name", metavar="NAME", help="A Course, or an Offering for one note per Course.")
+@term_option
+@pass_context
+def todo_add(context: CommandContext, title: str, day: str, course_name: str | None, term: str | None) -> None:
+    """Add a To-do. With --course, the Course is found in the Term the date
+    falls in (Feb 8, 2027 is in 27SS), even before that Term is published."""
+    when = parse_day(day, "--date")
+    term = term or term_of(when)
+    targets: list[Course | None] = list(context.catalog.resolve(course_name, term)) if course_name else [None]
+    for course in targets:
+        made = td.add_todo(context.client, title, when, course)
+        click.echo(f"Added To-do {made.id}: {title} on {when}{f' for {course.short_name}' if course else ''}")
+
+
+def todo_groups(context: CommandContext) -> list[list[td.Todo]]:
+    """Every To-do, in any Term (one for a Term not yet started included), grouped."""
+    return td.group_todos(td.list_todos(context.client, context.catalog.every_term()))
+
+
+def describe_todo(notes: list[td.Todo]) -> str:
+    first = notes[0]
+    day = f"{first.day:%a %b} {first.day.day}" if first.day else "no date"
+    courses = ", ".join(n.course.short_name for n in notes if n.course)
+    return f"[id {first.id}] {day}  {first.title}{f' ({courses})' if courses else ''}"
+
+
+@todo.command("list")
+@pass_context
+def todo_list(context: CommandContext) -> None:
+    """List the To-dos not yet done, by date."""
+    groups = [g for g in todo_groups(context) if not all(n.done for n in g)]
+    groups.sort(key=lambda g: (g[0].day or date.max, g[0].id))
+    for notes in groups:
+        click.echo(describe_todo(notes))
+    if not groups:
+        click.echo("No To-dos.")
+
+
+@todo.command("done")
+@click.argument("todo_ids", nargs=-1, required=True, type=int)
+@pass_context
+def todo_done(context: CommandContext, todo_ids: tuple[int, ...]) -> None:
+    """Mark To-dos done. TODO_IDS are the ids `canvas todo list` and the Week
+    ahead show; a To-do made for an Offering is marked done in every Course."""
+    groups = todo_groups(context)
+    chosen = [next((g for g in groups if any(n.id == i for n in g)), None) for i in todo_ids]
+    unknown = [str(i) for i, g in zip(todo_ids, chosen) if g is None]
+    if unknown:
+        raise click.ClickException(f"No To-do with id {', '.join(unknown)}. Nothing was marked done.")
+    for notes in chosen:
+        assert notes is not None
+        td.mark_done(context.client, notes)
+        click.echo(f"Done: {describe_todo(notes)}")
+
+
+@cli.group()
+def desk() -> None:
+    """The Course Desk folder (course-desk/ in your Canvas files)."""
+
+
+@desk.command("save")
+@click.argument("file", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--kind", type=click.Choice(desk_store.KINDS), required=True, help="Which report it goes beside.")
+@pass_context
+def desk_save(context: CommandContext, file: Path, kind: str) -> None:
+    """Save a file, such as a triage file, beside its report in course-desk/<kind>/,
+    replacing one with the same name, plus a copy in $CANVAS_DATA_DIR/<kind>/."""
+    echo_saved(desk_store.save_report(context.client, os.environ, kind, file.name, read_text(file)))
+
+
+def parse_day(text: str, option: str) -> date:
+    try:
+        return date.fromisoformat(text.strip())
+    except ValueError:
+        raise click.BadParameter(f"'{text}' is not a date like 2027-02-08.", param_hint=option) from None
+
+
+def echo_saved(saved: desk_store.SavedReport) -> None:
+    click.echo(f"Report: {saved.canvas_path} (in your Canvas files)")
+    if saved.local is not None:
+        click.echo(f"Local copy: {saved.local}")
 
 
 def unique_courses(courses: Any) -> list[Course]:

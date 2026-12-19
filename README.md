@@ -13,6 +13,7 @@ Canvassistant is the team of TAs I wish I had for all of that. It's a `canvas` c
 - **Publish**: pages and quizzes pushed from a Course repo, and announcements posted or scheduled, to every section at once
 - **Collect**: every student's latest submission, comments and quiz answers, downloaded in one go and again for late work
 - **Screen**: submissions checked right away for missed requirements, like a missing file, a notebook that was never run, or questions it never labels, plus essay answers whose wording overlaps
+- **Watch**: a morning Digest of what came in overnight across every Course (inbox, discussions, submission comments, tomorrow's announcements, roster changes), sorted into what needs me and what the TA can take
 - **Reply**: a note to each student who needs one, written in my voice, so they hear what's missing before the grade
 - **Grade**: a first pass against the rubric or Grading guide, with Draft scores and notes for me
 - **Keep records**: rosters, groups, rubrics, assignments and gradebooks
@@ -96,6 +97,17 @@ canvas roster bana4080-001                                              # also: 
 ```
 
 Each announcement shows the text, the Courses and how many students will see it, then waits for your yes. `brads-voice` keeps the wording sounding like me.
+
+### Every morning: see what came in
+
+```bash
+canvas digest                       # since the last run: inbox, new discussion posts (graded ones as a count), unanswered Open Forum posts,
+                                    # submission comments, tomorrow's announcements, roster changes
+canvas digest --since 3d --course bana4080-001   # a partial look; doesn't move the "last run" time
+canvas digest clear 5551234         # take an Open Forum post off the unanswered list without replying
+```
+
+The report goes to `$CANVAS_DATA_DIR/digest/<date>.md`. Nothing is marked read. `/digest` runs it and sorts each item into what needs me, what the TA can take, and FYI, with draft replies in my voice. The Digest keeps a small memory file in my own Canvas files (never a Course's), so a skipped weekend isn't missed.
 
 ### After a due date: collect the work
 

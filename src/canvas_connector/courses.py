@@ -11,11 +11,17 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from typing import Any
 
 from canvas_connector.client import CanvasClient
 
 SEASON_ORDER = {"SS": 1, "SU": 2, "FS": 3}
+EASTERN = ZoneInfo("America/New_York")
+# When each season's Courses are active, as (month, day) from and to, in
+# Eastern time (Brad's call). Summer Courses are never active: he doesn't teach summer.
+ACTIVE_SEASONS = {"FS": ((8, 15), (12, 31)), "SS": ((1, 4), (5, 15))}
 _TERM = r"\d{2}(?:FS|SS|SU)"
 _TERM_RE = re.compile(rf"^{_TERM}$", re.IGNORECASE)
 _NAME_TAG_RE = re.compile(rf"\(({_TERM})(?:-([A-Za-z0-9]+))?\)", re.IGNORECASE)
@@ -97,6 +103,15 @@ def normalize_term(term: str) -> str:
     return term.strip().upper()
 
 
+def term_is_active(term: str, today: date) -> bool:
+    window = ACTIVE_SEASONS.get(term[2:])
+    if window is None:
+        return False
+    year = 2000 + int(term[:2])
+    (m1, d1), (m2, d2) = window
+    return date(year, m1, d1) <= today <= date(year, m2, d2)
+
+
 def term_sort_key(term: str) -> tuple[int, int]:
     return int(term[:2]), SEASON_ORDER[term[2:]]
 
@@ -125,6 +140,19 @@ class CourseCatalog:
         if not terms:
             raise CourseNotFound("None of your Courses are published yet. Choose a Term with --term (e.g. --term 27SS).")
         return max(terms, key=term_sort_key)
+
+    def active(self, now: datetime, term: str | None = None) -> list[Course]:
+        """The Courses running now: Fall Courses Aug 15 to Dec 31, Spring Courses
+        Jan 4 to May 15 (Eastern time), never Summer. With a Term, all of that
+        Term's Courses whatever the date. Never Sandboxes."""
+        real = [c for c in self._courses if not c.is_sandbox and c.term]
+        if term is not None:
+            term = normalize_term(term)
+            chosen = [c for c in real if c.term == term]
+        else:
+            today = now.astimezone(EASTERN).date()
+            chosen = [c for c in real if term_is_active(c.term or "", today)]
+        return sorted(chosen, key=lambda c: (c.qualified_name, c.id))
 
     def courses(self, term: str | None = None) -> list[Course]:
         """The Term's Courses, sorted by name, followed by every Sandbox."""

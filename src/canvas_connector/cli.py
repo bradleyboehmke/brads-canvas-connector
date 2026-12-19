@@ -33,6 +33,9 @@ from canvas_connector.grading import (
     split_header,
     write_blank_feedback,
 )
+from canvas_connector import digest as dg
+from canvas_connector import digest_memory as dg_memory
+from canvas_connector import digest_sources as dg_sources
 from canvas_connector import notebooks as nb
 from canvas_connector import predictions as pr
 from canvas_connector.matches import DEFAULT_THRESHOLD, REPORT_FILE, Answer, find_matches, read_answers, report
@@ -1218,6 +1221,82 @@ def course_json(c: Course) -> dict[str, Any]:
         "canvas_id": c.id,
         "title": c.name,
     }
+
+
+@cli.group(invoke_without_command=True)
+@click.option("--since", metavar="WHEN", help="Start here instead of the last run: 48h, 3d or a date (2026-12-01).")
+@click.option("--course", "course_names", multiple=True, metavar="NAME", help="Only this Course or Offering (repeatable).")
+@term_option
+@json_option
+@click.pass_context
+def digest(
+    ctx: click.Context, since: str | None, course_names: tuple[str, ...], term: str | None, as_json: bool
+) -> None:
+    """What came in since the last digest, from every active Course: inbox,
+    Open Forum, other discussions, submission comments, tomorrow's
+    announcements and roster changes. Reads Canvas without marking anything
+    read; the report goes to $CANVAS_DATA_DIR/digest/."""
+    if ctx.invoked_subcommand is not None:
+        return
+    context: CommandContext = ctx.obj
+    now = context.now
+    partial = bool(since or course_names or term)
+    if course_names:
+        courses = unique_courses(c for name in course_names for c in context.catalog.resolve(name, term))
+    else:
+        courses = context.catalog.active(now, term)
+    memory = dg_memory.load_memory(context.client)
+    start = dg.window_start(memory, dg.parse_since(since, now) if since else None, now)
+    me = int(context.client.get("/users/self")["id"])
+    found = dg.build_digest(context.client, courses, memory, start, now, me)
+    folder = student_data_folder(os.environ) / "digest"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = dg.report_path(folder, now, partial)
+    path.write_text(dg.render_markdown(found))
+    if not partial:
+        dg_memory.save_memory(context.client, dg.remember(memory, found, now))
+    if as_json:
+        click.echo(dg.render_json(found, path, partial))
+        return
+    for kinds, heading, _prefix in dg.SECTIONS:
+        click.echo(f"{heading}: {sum(1 for i in found.items if i.kind in kinds)}")
+    click.echo(f"Report: {path}")
+    if partial:
+        click.echo("Partial run (--since, --course or --term): the digest's memory was not updated.")
+
+
+@digest.command("clear")
+@click.argument("entry_ids", nargs=-1, required=True, type=int)
+@pass_context
+def digest_clear(context: CommandContext, entry_ids: tuple[int, ...]) -> None:
+    """Take Open Forum posts off the "still unanswered" list without replying
+    in Canvas. ENTRY_IDS are the clear ids the digest shows."""
+    courses = context.catalog.active(context.now)
+    owner: dict[int, Course] = {}
+    for course in courses:
+        for eid in dg_sources.open_forum_entry_ids(context.client, course):
+            owner.setdefault(eid, course)
+    unknown = [str(e) for e in entry_ids if e not in owner]
+    if unknown:
+        raise click.ClickException(
+            f"No Open Forum post with id {', '.join(unknown)} in your active Courses. Nothing was cleared."
+        )
+    memory = dg_memory.load_memory(context.client)
+    for eid in entry_ids:
+        course = owner[eid]
+        kept = memory.courses.setdefault(course.id, dg_memory.CourseMemory(course.qualified_name))
+        if eid not in kept.cleared:
+            kept.cleared.append(eid)
+    dg_memory.save_memory(context.client, memory)
+    for eid in entry_ids:
+        click.echo(f"Cleared {eid} in {owner[eid].short_name}.")
+
+
+def unique_courses(courses: Any) -> list[Course]:
+    seen: dict[int, Course] = {}
+    for c in courses:
+        seen.setdefault(c.id, c)
+    return list(seen.values())
 
 
 def emit_json(data: Any) -> None:

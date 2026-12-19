@@ -95,3 +95,17 @@ _Avoid_: Report, overview
 **Student data**:
 Anything that identifies a student or their work: rosters, submissions, scores, and feedback.
 _Avoid_: PII (too narrow), course data
+
+## Daily work
+
+**Digest**:
+The morning report of what came in since the last full run, across every active Course: inbox messages, new discussion threads and posts, Open Forum posts no Staff member has answered, students' submission comments, tomorrow's scheduled announcements and roster changes. Written by `canvas digest`; the `/digest` skill sorts it into what needs Brad, what the TA can take, and FYI.
+_Avoid_: Daily summary, briefing, report (alone)
+
+**Staff**:
+The people enrolled as Teacher or TA in a Course. Their posts and comments are never Digest items, and their replies are what mark an Open Forum post answered.
+_Avoid_: Instructors, admins
+
+**Memory file**:
+The Digest's small private record (`course-desk/digest-state.json` in Brad's personal Canvas files): when the last full run happened, each Course's student list, and the Open Forum posts Brad cleared. Never in a Course's Files.
+_Avoid_: State file, cache

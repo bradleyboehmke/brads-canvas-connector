@@ -1,0 +1,33 @@
+---
+name: digest
+description: Brad's morning Digest. Runs `canvas digest`, sorts what came in (inbox, new discussion posts, unanswered Open Forum posts, submission comments, tomorrow's announcements, roster changes) into what needs Brad, what the TA can take, and FYI, and drafts replies. Posts nothing.
+disable-model-invocation: true
+argument-hint: "[--since WHEN] [--course NAME]"
+---
+
+Turn what came in since the last Digest into one short triage Brad can act on. The vocabulary (Digest, Staff, Memory file, Student data) is in the repo's `GLOSSARY.md`. Nothing is posted, sent or marked read.
+
+## Ground rules
+
+- **Student data stays in its folder.** The report and the triage go in `$CANVAS_DATA_DIR/digest/`. Repos and memory get only what identifies no student.
+- **Nothing reaches students.** Draft replies stay in the triage file. If Brad asks to post one, that is a separate request: show him the full text first.
+- **Item ids are the report's.** Refer to items by their ids (`I2`, `U3`), so Brad can find each one in the report.
+
+## Steps
+
+1. **Run the Digest.** Run `canvas digest --json` with any arguments Brad passed, and read the JSON. `report` is the report's path; when `partial` is true (`--since`, `--course` or `--term`), the Digest's memory wasn't updated, so mention that to Brad. Done when you have the JSON and its `report` path.
+
+2. **Sort every item** into one of three groups:
+   - **Needs Brad:** grades, extensions, accommodations, personal or sensitive matters, complaints, anything about policy or a decision only the instructor makes, and anything that reads as distress.
+   - **The TA can take it:** questions about course content, code errors, homework mechanics, how to submit, things a TA would answer in lab.
+   - **FYI:** thanks, "never mind, figured it out", roster changes, posts another student already answered correctly, and graded-discussion count lines ("Week 2 Graded Discussion: 14 new posts").
+
+   An unanswered Open Forum post marked overdue (older than 48 hours) never goes in FYI. Give each of tomorrow's announcements a one-line check: wrong dates, the wrong week, links that look broken, or an em dash. Done when every item has a group.
+
+3. **Draft replies.** For each "Needs Brad" item, draft a reply in his voice (the brads-voice skill). For each "The TA can take it" item, write a one-line suggested answer. Done when every item in those two groups has one.
+
+4. **Write the triage** to the report's path with `-triage` before `.md` (e.g. `2027-01-13-triage.md`, or `2027-01-13-partial-triage.md`): the three groups in that order, each item with its id, who, the Course, one line on what it is, its link, and its draft or suggested answer. Then show Brad the counts per group and the "Needs Brad" list with links. Done when the file is written and Brad has the summary.
+
+5. **Clear on request.** When Brad says to clear an item ("clear U3"), find its `entry_id` in the JSON and run `canvas digest clear <entry_id>`. Only "Still unanswered" items can be cleared.
+
+6. **Stop.** Nothing is posted.

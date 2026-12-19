@@ -7,6 +7,7 @@ code and callouts are styled inline. Code in Quarto files is shown, never run.
 from __future__ import annotations
 
 import html
+from html.parser import HTMLParser
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -184,3 +185,52 @@ _MARKDOWN = MarkdownIt("commonmark", {"highlight": _highlight}).enable("table").
 _MARKDOWN.add_render_rule("image", _render_image)
 container_plugin(_MARKDOWN, "callout", validate=lambda params, *_: params.strip().startswith("callout "), render=_render_callout)
 container_plugin(_MARKDOWN, "div", validate=lambda params, *_: True, render=_render_div)
+
+
+class _TextMaker(HTMLParser):
+    """Canvas HTML (posts, messages, comments) as plain text."""
+
+    _BLOCKS = {"p", "div", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "table", "tr"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self._skip = 0
+        self._href: list[str | None] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in ("script", "style"):
+            self._skip += 1
+        elif tag == "br":
+            self.parts.append("\n")
+        elif tag == "li":
+            self.parts.append("\n- ")
+        elif tag in self._BLOCKS:
+            self.parts.append("\n\n")
+        elif tag == "a":
+            self._href.append(dict(attrs).get("href"))
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("script", "style"):
+            self._skip = max(0, self._skip - 1)
+        elif tag in self._BLOCKS:
+            self.parts.append("\n\n")
+        elif tag == "a" and self._href:
+            href = self._href.pop()
+            if href and not href.startswith("#"):
+                self.parts.append(f" ({href})")
+
+    def handle_data(self, data: str) -> None:
+        if not self._skip:
+            self.parts.append(data.replace("\xa0", " "))
+
+
+def html_to_text(html_text: str) -> str:
+    maker = _TextMaker()
+    maker.feed(html_text)
+    maker.close()
+    text = "".join(maker.parts)
+    lines = [line.rstrip() for line in text.split("\n")]
+    text = "\n".join(lines)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()

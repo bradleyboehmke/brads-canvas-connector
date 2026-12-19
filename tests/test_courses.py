@@ -113,3 +113,55 @@ def test_course_knows_its_part_of_term(catalog: CourseCatalog) -> None:
 
 def test_course_knows_its_offering(catalog: CourseCatalog) -> None:
     assert catalog.resolve_one("bana4080-002").offering == "bana4080"
+
+
+# --- Active Courses (daily digest) ---
+
+from datetime import datetime, timezone  # noqa: E402
+from typing import Any  # noqa: E402
+
+from canvas_connector.courses import parse_course  # noqa: E402
+
+
+def raw_course(cid: int, name: str, code: str, state: str = "available") -> dict[str, Any]:
+    return {"id": cid, "name": name, "course_code": code, "workflow_state": state}
+
+
+def active_catalog() -> CourseCatalog:
+    raws = [
+        raw_course(1, "(27SS-1st) DATA WRANGLING (001)", "2271-1_22BANA7025001"),
+        raw_course(2, "(26FS-1st) MACHINE LEARNING DESIGN (001)", "2268-1_22BANA7075001"),
+        raw_course(3, "(27SS-Full) DATA MINING AND ANALYSIS (002)", "2271-1_22BANA4080002", state="unpublished"),
+        raw_course(4, "(25FS-Full) DATA MINING AND ANALYSIS (001)", "2258-1_22BANA4080001", state="completed"),
+        raw_course(5, "boehmkbc's Sandbox 001", "Sandbox", state="unpublished"),
+        raw_course(6, "(27SU-Full) DATA MINING AND ANALYSIS (001)", "2275-1_22BANA4080001"),
+    ]
+    parsed = [parse_course(r) for r in raws]
+    return CourseCatalog([c for c in parsed if c is not None])
+
+
+def ids_active_at(year: int, month: int, day: int, hour: int = 17) -> list[int]:
+    return [c.id for c in active_catalog().active(datetime(year, month, day, hour, tzinfo=timezone.utc))]
+
+
+def test_spring_courses_are_active_from_jan_4_to_may_15() -> None:
+    assert ids_active_at(2027, 2, 1) == [3, 1]  # sorted by qualified name; unpublished counts
+    assert ids_active_at(2027, 1, 4) == [3, 1]
+    assert ids_active_at(2027, 5, 15) == [3, 1]
+    assert ids_active_at(2027, 5, 16) == []
+
+
+def test_fall_courses_are_active_from_aug_15_to_dec_31_eastern() -> None:
+    assert ids_active_at(2026, 12, 20) == [2]
+    assert ids_active_at(2027, 1, 1, hour=3) == [2]  # still Dec 31 in Eastern time
+    assert ids_active_at(2027, 1, 2) == []  # winter break: nothing
+    assert ids_active_at(2026, 8, 14) == []
+
+
+def test_summer_courses_are_never_active() -> None:
+    assert 6 not in ids_active_at(2027, 6, 15)
+
+
+def test_active_with_a_term_returns_that_terms_courses_whatever_the_date() -> None:
+    now = datetime(2027, 2, 1, 12, tzinfo=timezone.utc)
+    assert [c.id for c in active_catalog().active(now, term="26FS")] == [2]

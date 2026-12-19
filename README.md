@@ -107,7 +107,19 @@ canvas digest --since 3d --course bana4080-001   # a partial look; doesn't move 
 canvas digest clear 5551234         # take an Open Forum post off the unanswered list without replying
 ```
 
-The report goes to `$CANVAS_DATA_DIR/digest/<date>.md`. Nothing is marked read. `/digest` runs it and sorts each item into what needs me, what the TA can take, and FYI, with draft replies in my voice. The Digest keeps a small memory file in my own Canvas files (never a Course's), so a skipped weekend isn't missed.
+The report goes to `course-desk/digest/<date>.md` in my own Canvas files (never a Course's), with a copy in `$CANVAS_DATA_DIR/digest/` when that's set, so it can run where there's no local folder. Nothing is marked read. `/digest` runs it and sorts each item into what needs me, what the TA can take, and FYI, with draft replies in my voice. The Digest keeps a small memory file in the same folder, so a skipped weekend isn't missed.
+
+### Every Monday: the week ahead
+
+```bash
+canvas week                         # Monday to Sunday across every active Course, grouped by Offering
+canvas week --week 2027-01-20       # another week (a partial run, saved under its own name)
+canvas todo add "Place unassigned students in teams" --date 2027-02-08 --course bana4080   # one note per Course
+canvas todo list                    # To-dos not done yet
+canvas todo done 5                  # marks it done in every Course it was made for
+```
+
+The Week ahead lists what needs a fix (items due but hidden from students, due dates or titles that differ between sections, weeks with no announcement, Courses that couldn't be read), the grading backlog (needs grading or not yet Released, past due only), what's due and which announcements post, peer reviews still owed, last week's missing work and anyone missing two or more this term, unanswered Open Forum posts and unread messages over two days old, and my To-dos. When both sections match, a line says "both". It changes nothing in Canvas and goes to `course-desk/week/<Monday>.md`, plus a copy in `$CANVAS_DATA_DIR/week/`. To-dos are Canvas planner notes, which students never see. `/week` runs it and writes a triage: top priorities, what the TA can take, and draft weekly overviews in my voice for any announcement gaps.
 
 ### After a due date: collect the work
 

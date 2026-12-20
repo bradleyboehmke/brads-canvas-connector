@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import pytest
 from click.testing import CliRunner, Result
 
 from canvas_connector.cli import cli
@@ -25,8 +24,10 @@ UPLOAD_QUESTION = {"id": 501, "question_type": "file_upload_question", "points_p
 
 
 def notebook(*code: str) -> bytes:
-    return json.dumps({"cells": [{"cell_type": "code", "source": c, "metadata": {}, "outputs": []} for c in code],
-                       "metadata": {}, "nbformat": 4}).encode()
+    """A notebook with a Part B heading and the code cells under it."""
+    cells = [{"cell_type": "markdown", "source": "## Part B: Challenges", "metadata": {}}]
+    cells += [{"cell_type": "code", "source": c, "metadata": {}, "outputs": []} for c in code]
+    return json.dumps({"cells": cells, "metadata": {}, "nbformat": 4}).encode()
 
 
 def file_body(data: bytes) -> Any:
@@ -98,11 +99,9 @@ def fake_canvas() -> FakeCanvas:
     return FakeCanvas(routes)
 
 
-def run(fake: FakeCanvas, data_dir: Path | None, *args: str, now: datetime = NOW,
-        repos: Path | None = None) -> Result:
+def run(fake: FakeCanvas, data_dir: Path | None, *args: str, now: datetime = NOW) -> Result:
     return CliRunner().invoke(cli, ["upload-check", *args], obj={"client": fake.client(), "now": now},
-                              env={"CANVAS_DATA_DIR": str(data_dir) if data_dir else None,
-                                   "CANVAS_REPOS_DIR": str(repos) if repos else None})
+                              env={"CANVAS_DATA_DIR": str(data_dir) if data_dir else None})
 
 
 def uploads(fake: FakeCanvas) -> list[httpx.Request]:
@@ -223,26 +222,12 @@ def test_quiz_narrows_the_run_to_one_quiz(tmp_path: Path) -> None:
     assert data["outcomes"] == [] and data["partial"] is True
 
 
-def test_the_starter_comes_from_the_course_repo(tmp_path: Path) -> None:
-    labs = tmp_path / "uc-bana-4080" / "labs"
-    labs.mkdir(parents=True)
-    (labs / "lab-02-wrangling.ipynb").write_bytes(notebook("x = 1"))
+def test_an_unfinished_part_b_is_held_and_not_scored(tmp_path: Path) -> None:
     fake = fake_canvas()
-    run(fake, None, repos=tmp_path)
-    report = saved(fake)[REPORT][1]
-    assert "- Held, unchanged starter (1):\n  - 001 Ada Lovelace: lab2.ipynb" in report
-
-
-@pytest.mark.parametrize("files, note", [((), "no lab-02 notebook in uc-bana-4080/labs"),
-                                         (("lab-02-a.ipynb", "lab-02-b.ipynb"), "2 lab-02 notebooks in uc-bana-4080/labs")])
-def test_the_starter_check_is_skipped_without_one_starter(tmp_path: Path, files: tuple[str, ...], note: str) -> None:
-    labs = tmp_path / "uc-bana-4080" / "labs"
-    labs.mkdir(parents=True)
-    for name in files:
-        (labs / name).write_bytes(notebook("x = 1"))
-    fake = fake_canvas()
-    run(fake, None, repos=tmp_path)
-    assert f"- Starter check skipped (001, 002): {note}" in saved(fake)[REPORT][1]
+    fake.routes["/files/71/download"] = file_body(notebook("total = ____ * ____"))
+    run(fake, None, "--apply")
+    assert "- Held, Part B unfinished (1):\n  - 001 Ada Lovelace: lab2.ipynb: Part B unfinished: cell 1" in saved(fake)[REPORT][1]
+    assert not any(p.endswith("/submissions/9011") for p, _ in canvas_writes(fake))
 
 
 def test_a_write_canvas_refuses_is_reported_and_the_rest_still_go_through(tmp_path: Path) -> None:

@@ -1349,7 +1349,8 @@ def upload_check(
     """The Upload check: score each due homework quiz's notebook upload
     questions. A notebook with a code cell earns the points; a wrong file gets a zero
     and a comment asking for the .ipynb within the 7-day Fix window; no file
-    gets a zero. Unchanged starters and identical notebooks are held for you.
+    gets a zero. A notebook with an unfinished Part B, or identical to another
+    student's, is held for you.
     Questions that already have a score are never changed. Previews by
     default; --apply writes. The report goes to course-desk/upload-check/."""
     now = context.now
@@ -1359,12 +1360,11 @@ def upload_check(
     else:
         courses = context.catalog.active(now, term)
     me = int(context.client.get("/users/self")["id"])
-    repos = uc_sources.repos_folder(os.environ)
     quizzes: list[uc.QuizRun] = []
     failed: list[tuple[Course, str]] = []
     for c in courses:
         try:
-            quizzes += uc_sources.gather_course(context.client, c, me, now, repos, quiz)
+            quizzes += uc_sources.gather_course(context.client, c, me, now, quiz)
         except CanvasError as exc:
             failed.append((c, str(exc)))
     check = uc.plan_check(quizzes, me, now, failed, courses)

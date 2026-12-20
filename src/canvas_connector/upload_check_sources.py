@@ -1,6 +1,5 @@
 """The Upload check's sources: each due quiz's notebook upload questions and
-answers read from Canvas, the starter notebooks read from the Course repos,
-and the writes an applied run makes."""
+answers read from Canvas, and the writes an applied run makes."""
 
 from __future__ import annotations
 
@@ -28,16 +27,13 @@ from canvas_connector.upload_check import (
     UploadCheck,
     UploadedFile,
     UploadQuestion,
-    code_cells,
 )
 
-REPOS_VAR = "CANVAS_REPOS_DIR"  # the folder holding the Course repos, such as uc-bana-4080
 _WEEK_LAB = re.compile(r"\bWeek\s+(\d+)\s+Lab\b", re.IGNORECASE)
-_OFFERING = re.compile(r"^([a-z]+)(\d+)$")
 
 
 def gather_course(
-    client: CanvasClient, course: Course, me: int, now: datetime, repos: Path | None, quiz: str | None = None
+    client: CanvasClient, course: Course, me: int, now: datetime, quiz: str | None = None
 ) -> list[QuizRun]:
     """Every published quiz in the Course past its due date with a notebook
     upload question (only those matching ``quiz``, when given), with each
@@ -48,7 +44,7 @@ def gather_course(
             continue
         if not raw.get("assignment_id") or (quiz is not None and not _matches(raw, quiz)):
             continue
-        questions = _upload_questions(client, course, int(raw["id"]), repos)
+        questions = _upload_questions(client, course, int(raw["id"]))
         if questions:
             runs.append(QuizRun(course, int(raw["assignment_id"]), int(raw["id"]), str(raw.get("title") or "").strip(),
                                 questions, _takers(client, course, raw, questions, me)))
@@ -63,7 +59,7 @@ def _matches(raw: dict[str, Any], quiz: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(ref)}(?!\w)", str(raw.get("title") or ""), re.IGNORECASE) is not None
 
 
-def _upload_questions(client: CanvasClient, course: Course, quiz_id: int, repos: Path | None) -> list[UploadQuestion]:
+def _upload_questions(client: CanvasClient, course: Course, quiz_id: int) -> list[UploadQuestion]:
     found = []
     # Canvas numbers every question but text-only ones, which are just text between questions
     numbered = [q for q in client.get_all(f"/courses/{course.id}/quizzes/{quiz_id}/questions")
@@ -73,29 +69,8 @@ def _upload_questions(client: CanvasClient, course: Course, quiz_id: int, repos:
             continue
         week = _WEEK_LAB.search(plain(str(q.get("question_text") or "")))
         n = int(week.group(1)) if week else None
-        starter, note = find_starter(course, n, repos)
-        found.append(UploadQuestion(int(q["id"]), number, float(q.get("points_possible") or 0), n, starter, note))
+        found.append(UploadQuestion(int(q["id"]), number, float(q.get("points_possible") or 0), n))
     return found
-
-
-def find_starter(course: Course, week: int | None, repos: Path | None) -> tuple[tuple[str, ...] | None, str]:
-    """The code cells of the week's starter notebook (labs/lab-0N-*.ipynb in
-    the Offering's Course repo), or None with why the starter check is skipped."""
-    if week is None:
-        return None, "the question names no Week N Lab"
-    if repos is None:
-        return None, f"{REPOS_VAR} is not set"
-    named = _OFFERING.match(course.offering or "")
-    if named is None:
-        return None, f"no Course repo for {course.short_name}"
-    repo = f"uc-{named.group(1)}-{named.group(2)}"
-    pattern = f"lab-{week:02d}-*.ipynb"
-    found = sorted((repos / repo / "labs").glob(pattern))
-    if len(found) != 1:
-        count = f"{len(found)} lab-{week:02d} notebooks" if found else f"no lab-{week:02d} notebook"
-        return None, f"{count} in {repo}/labs"
-    code = code_cells(found[0].read_bytes())
-    return (code, "") if code is not None else (None, f"{repo}/labs/{found[0].name} won't open as a notebook")
 
 
 def _takers(
@@ -234,9 +209,3 @@ def log_changes(environ: Mapping[str, str], check: UploadCheck, report: str) -> 
             log.write(header + entry)
         written.append(path)
     return written
-
-
-def repos_folder(environ: Mapping[str, str]) -> Path | None:
-    raw = environ.get(REPOS_VAR, "").strip()
-    return Path(raw).expanduser() if raw else None
-

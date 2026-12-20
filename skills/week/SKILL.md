@@ -29,7 +29,7 @@ Turn the Week ahead into a short plan Brad can work from on Monday. The vocabula
 
 ## Scheduled run
 
-A Scheduled run is this Week ahead started by the cloud schedule rather than by Brad (`GLOSSARY.md`).
+A Scheduled run is this Week ahead started by the cloud schedule rather than by Brad (`GLOSSARY.md`). Its cloud prompt is `/week Scheduled run`: the words "Scheduled run" mark it as one and are not arguments for `canvas week`.
 
 - **No one is there to answer.** Follow every step through to saving. Where a step would ask Brad, write the question at the top of the triage instead.
 - **Save and stop.** Save the report and the triage with `canvas desk save` (step 5), then stop. Never post an announcement, Release an item, move a date, mark a To-do done, push to the repo or open a branch.

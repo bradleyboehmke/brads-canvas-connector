@@ -133,6 +133,18 @@ canvas upload-check --quiz "Week 2" --course bana4080   # one quiz, one Offering
 
 The Upload check scores each quiz's notebook upload question: a file that opens as a notebook with at least one code cell earns the points, a wrong file gets a zero and a comment in my voice asking for the .ipynb within the 7-day Fix window, and no file gets a zero. A notebook sent as a reply inside the window earns the point on the next run. A notebook whose Part B homework questions (the 📝 challenges) aren't filled in (a code cell with a `____` blank left or only comments) and notebooks identical to another student's are held for me with no score. It never changes a question that already has a score, previews unless given `--apply`, saves its report to `course-desk/upload-check/`, and logs applied runs in each Course's change log. `/upload-check` runs the preview, shows me the plan and every comment, and applies on my yes.
 
+### Before I'm up: Scheduled runs
+
+The Digest, the Week ahead and the Upload check preview also run on a cloud schedule (Eastern time), each saving its report and triage to `course-desk/` and writing nothing to a Course. I follow up later, in the run's session or locally, and every write still waits for my yes.
+
+| Cloud prompt | Cron (`CRON_TZ=America/New_York`) |
+|---|---|
+| `/week Scheduled run` | `0 5 * * 1` (Monday 5:00) |
+| `/digest Scheduled run` | `30 5 * * *` (daily 5:30) |
+| `/upload-check Scheduled run` | `15 6 * * 1` (Monday 6:15) |
+
+The cloud environment allows only package managers and the Canvas host, keeps the Canvas token in a network secret for that host, and sets `CANVAS_AUTH=proxy` and `CANVAS_BASE_URL` with no `CANVAS_DATA_DIR` ([ADR 0006](docs/adr/0006-canvas-token-as-a-network-secret.md)). Its setup script installs `uv` and runs `uv sync`. A failed run saves a `-failed.md` note beside the reports when Canvas can still be reached; otherwise the run history is the only record.
+
 ### After a due date: collect the work
 
 ```bash

@@ -34,7 +34,7 @@ Turn what came in since the last Digest into one short triage Brad can act on. T
 
 ## Scheduled run
 
-A Scheduled run is this Digest started by the cloud schedule rather than by Brad (`GLOSSARY.md`). It counts as a full run, so the Memory file moves forward.
+A Scheduled run is this Digest started by the cloud schedule rather than by Brad (`GLOSSARY.md`). Its cloud prompt is `/digest Scheduled run`: the words "Scheduled run" mark it as one and are not arguments for `canvas digest`. It counts as a full run, so the Memory file moves forward. Pinning `--term` makes it a partial run that leaves the Memory file alone, so a pinned schedule shows the same items every day until the pin comes off.
 
 - **No one is there to answer.** Follow every step through to saving. Where a step would ask Brad, write the question at the top of the triage instead.
 - **Save and stop.** Save the report and the triage with `canvas desk save` (step 4), then stop. Never post, comment, clear, mark read, push to the repo or open a branch.
@@ -43,4 +43,4 @@ A Scheduled run is this Digest started by the cloud schedule rather than by Brad
 
 ## Following up
 
-When Brad follows up on a Scheduled run, in its cloud session or locally ("clear U3", "post the reply to I2"), treat each one as a new request. Run `canvas digest --json --since <the saved report's date>` to see whether the item changed since the report (a reply already came in, the post was edited), tell Brad what changed, show him exactly what will happen (the ids to clear, the full text of a reply), and act only on his yes. A partial run like this leaves the Memory file alone.
+When Brad follows up on a Scheduled run, in its cloud session or locally ("clear U3", "post the reply to I2"), treat each one as a new request. Re-check from the saved report's own start: the report opens with "Since <time>", so run `canvas digest --json --since <N>h`, where N is the whole hours from that time to now, rounded up. Find the item in the result and tell Brad what changed since the report (a reply already came in, the post was edited). The re-check saves its own `-partial` report; that's expected. Then show him exactly what will happen (the ids to clear, the full text of a reply), and act only on his yes. A partial run like this leaves the Memory file alone.

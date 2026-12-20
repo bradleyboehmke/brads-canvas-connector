@@ -43,19 +43,21 @@ class CanvasClient:
     def __init__(
         self,
         base_url: str,
-        token: str | None,
+        token: str,
         *,
+        proxy: bool = False,
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._http = httpx.Client(
             base_url=base_url.rstrip("/") + "/api/v1",
-            headers={"Authorization": f"Bearer {token}"} if token else {},
+            # In proxy mode the network secret adds the token outside this run (ADR 0006).
+            headers={} if proxy else {"Authorization": f"Bearer {token}"},
             transport=transport,
             timeout=30.0,
         )
         self._sleep = sleep
-        self._proxy = token is None
+        self._proxy = proxy
         self.web_url = base_url.rstrip("/")  # Canvas's address in a browser, for links
         self._graphql_url = base_url.rstrip("/") + "/api/graphql"
 
@@ -82,7 +84,7 @@ class CanvasClient:
                 f"{BASE_URL_VAR} is not set. Export your Canvas address, "
                 f"e.g. {BASE_URL_VAR}=https://canvas.example.edu"
             )
-        return cls(base_url, None if proxy else token, transport=transport)
+        return cls(base_url, "" if proxy else token, proxy=proxy, transport=transport)
 
     def get(self, path: str, params: Mapping[str, Any] | None = None) -> Any:
         """GET one resource and return its JSON."""
@@ -178,7 +180,7 @@ class CanvasClient:
             if self._proxy:
                 raise CanvasAuthError(
                     f"Canvas rejected the sign-in ({AUTH_VAR}={PROXY_AUTH}): the network secret for "
-                    f"{self.web_url.split('//')[-1]} is missing, expired or revoked. Create a new token "
+                    f"{httpx.URL(self.web_url).host} is missing, expired or revoked. Create a new token "
                     "in Canvas and replace the network secret in the cloud environment."
                 )
             raise CanvasAuthError(

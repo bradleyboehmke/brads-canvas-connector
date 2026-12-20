@@ -29,7 +29,7 @@ Score the notebook upload questions on the homework quizzes that are past due. T
 
 ## Scheduled run
 
-A Scheduled run is this Upload check's preview started by the cloud schedule rather than by Brad (`GLOSSARY.md`). It never applies.
+A Scheduled run is this Upload check's preview started by the cloud schedule rather than by Brad (`GLOSSARY.md`). Its cloud prompt is `/upload-check Scheduled run`: the words "Scheduled run" mark it as one and are not arguments for `canvas upload-check`. It never applies.
 
 - **No one is there to answer.** Do step 1, then write step 2's plan to a file instead of showing it: name it as the report's file name with `-plan` before `.md` (e.g. `2027-01-25-0615-plan.md`), with every comment in full, and save it with `canvas desk save <file> --kind upload-check`. Where a step would ask Brad, write the question at the top of the plan.
 - **Save and stop.** Never run `--apply`, post a comment, push to the repo or open a branch.

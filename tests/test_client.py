@@ -63,7 +63,7 @@ def test_other_errors_report_the_status_and_canvas_message() -> None:
 def proxy_client(fake: FakeCanvas, **env: str) -> CanvasClient:
     """A client built from a cloud environment where Anthropic's proxy adds the token."""
     environ = {"CANVAS_AUTH": "proxy", "CANVAS_BASE_URL": "https://canvas.example.edu", **env}
-    return CanvasClient.from_env(environ, transport=httpx.MockTransport(fake.handler))
+    return fake.client_from_env(environ)
 
 
 def test_proxy_mode_needs_no_token_and_sends_no_authorization_header() -> None:

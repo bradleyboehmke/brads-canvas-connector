@@ -26,10 +26,12 @@ FIX_ACCEPTED = "fix_accepted"
 FIX_LATE = "fix_late"
 FIX_BAD = "fix_bad"
 AWAITING_FIX = "awaiting_fix"
+WINDOW_CLOSED = "window_closed"  # no reply by the end of the Fix window: the zero stands
 HELD_PART_B = "held_part_b"
 HELD_IDENTICAL = "held_identical"
 FIX_THANKS = "Got it, thanks!\nBrad"
 FIX_WINDOW = timedelta(days=7)
+CLOSED_SHOWN = timedelta(days=7)  # how long a closed window stays in the report
 EMPTY = "is empty"  # a notebook with no cells
 NO_CODE = "has no code cells"  # a notebook with only markdown or raw cells
 
@@ -88,6 +90,7 @@ class QuizRun:
     title: str
     questions: list[UploadQuestion]
     takers: list[Taker]
+    section_due: datetime | None = None  # the latest per-section due date, when the quiz has no main one
 
 
 @dataclass(frozen=True)
@@ -245,7 +248,7 @@ def _settle(
     q: QuizRun, t: Taker, question: UploadQuestion, me: int, now: datetime, used: set[tuple[int, int]]
 ) -> Outcome | None:
     answer = t.answers.get(question.id, Answer((), None))
-    asked = next((c for c in t.comments if c.author_id == me and _asks_for_fix(c.text, q, question)), None)
+    asked = next((c for c in t.comments if c.author_id == me and _asks_for_fix(c.text, question)), None)
     if asked is not None and answer.score in (None, 0):
         return _fix(q, t, question, asked, answer, now, used)
     if answer.score is not None:
@@ -263,9 +266,11 @@ def _settle(
     return Outcome(ZERO_WITH_COMMENT, q, t, question, 0, comment, f"{answer.files[0].name} {problem.split(',')[0]}")
 
 
-def _asks_for_fix(text: str, q: QuizRun, question: UploadQuestion) -> bool:
-    """Whether a comment is this routine's wrong-file comment for the question."""
-    return f"For question {question.number} on the {q.title}," in text and "Reply to this comment with" in text
+def _asks_for_fix(text: str, question: UploadQuestion) -> bool:
+    """Whether a comment is this routine's wrong-file comment for the question.
+    The comment sits on this quiz's own submission, so the quiz's title isn't
+    matched: renaming the quiz after commenting doesn't lose it."""
+    return re.search(rf"For question {question.number} on the [^\n]*,", text) is not None and "Reply to this comment with" in text
 
 
 def _fix(
@@ -296,7 +301,11 @@ def _fix(
         return Outcome(FIX_BAD, q, t, question, zero, detail=f"{names}, sent {short(last.when)}: still not a notebook")
     if now <= deadline:
         return Outcome(AWAITING_FIX, q, t, question, zero, detail=f"reply by {day(deadline)}")
-    return None if zero is None else Outcome(ZERO_WITH_COMMENT, q, t, question, 0, detail="commented earlier")
+    if zero is not None:
+        return Outcome(ZERO_WITH_COMMENT, q, t, question, 0, detail="commented earlier")
+    if now <= deadline + CLOSED_SHOWN:
+        return Outcome(WINDOW_CLOSED, q, t, question, detail=f"no reply by {day(deadline)}; the zero stands")
+    return None
 
 
 def short(moment: datetime) -> str:
@@ -379,6 +388,7 @@ LABELS = {  # each outcome's line in the report, in report order; True: one line
     FIX_LATE: ("Fix sent after the window", True),
     FIX_BAD: ("Fix still the wrong file", True),
     AWAITING_FIX: ("Waiting for a fix", True),
+    WINDOW_CLOSED: ("Fix window closed, no reply", True),
 }
 
 
@@ -414,7 +424,9 @@ def render_markdown(check: UploadCheck, applied: bool) -> str:
         out += ["No upload questions to score.", ""]
     for found in groups.values():
         course = found[0].quiz.course
-        out += [f"## {course.offering or course.short_name}: {found[0].quiz.title}", ""]
+        dates = [o.quiz.section_due for o in found if o.quiz.section_due is not None]
+        due = f" (section due dates, the latest {day(max(dates))})" if dates else ""
+        out += [f"## {course.offering or course.short_name}: {found[0].quiz.title}{due}", ""]
         for number in dict.fromkeys(o.question.number for o in found):
             out += _question_lines([o for o in found if o.question.number == number], number)
     commented = [o for o in check.outcomes if o.comment]

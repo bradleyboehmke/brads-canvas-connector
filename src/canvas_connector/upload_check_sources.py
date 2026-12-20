@@ -40,15 +40,27 @@ def gather_course(
     submitted attempt's upload answers. Raises CanvasError when Canvas can't be read."""
     runs = []
     for raw in client.get_all(f"/courses/{course.id}/quizzes"):
-        if not raw.get("published") or not raw.get("due_at") or parse_time(raw["due_at"]) > now:
+        if not raw.get("published") or not raw.get("assignment_id") or (quiz is not None and not _matches(raw, quiz)):
             continue
-        if not raw.get("assignment_id") or (quiz is not None and not _matches(raw, quiz)):
+        due = _due(client, course, raw)
+        if due is None or due > now:
             continue
         questions = _upload_questions(client, course, int(raw["id"]))
         if questions:
             runs.append(QuizRun(course, int(raw["assignment_id"]), int(raw["id"]), str(raw.get("title") or "").strip(),
-                                questions, _takers(client, course, raw, questions, me)))
+                                questions, _takers(client, course, raw, questions, me),
+                                section_due=None if raw.get("due_at") else due))
     return runs
+
+
+def _due(client: CanvasClient, course: Course, raw: dict[str, Any]) -> datetime | None:
+    """The quiz's due date or, when it has only per-section ones, the latest of
+    those, so every student is past due before anything is scored."""
+    if raw.get("due_at"):
+        return parse_time(raw["due_at"])
+    overrides = client.get_all(f"/courses/{course.id}/assignments/{raw['assignment_id']}/overrides")
+    dates = [parse_time(o["due_at"]) for o in overrides if o.get("due_at")]
+    return max(dates) if dates and len(dates) == len(overrides) else None
 
 
 def _matches(raw: dict[str, Any], quiz: str) -> bool:

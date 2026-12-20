@@ -283,3 +283,28 @@ def test_a_quiz_with_every_upload_scored_downloads_nothing(tmp_path: Path) -> No
         student(21, "Katherine Johnson", "Johnson, Katherine", [answer(501, 74, correct=True, points=1)])]
     run(fake, None, "--course", "bana4080-002")
     assert not any(r.method == "GET" and r.url.path.startswith("/api/v1/files/") for r in fake.requests)
+
+
+def section_dates_only(fake: FakeCanvas, *due: str) -> FakeCanvas:
+    """Week 2's quiz with no main due date in 001, only per-section ones."""
+    quizzes = fake.routes["/courses/1932720/quizzes"]
+    fake.routes["/courses/1932720/quizzes"] = [{**quizzes[0], "due_at": None}, *quizzes[1:]]
+    fake.routes["/courses/1932720/assignments/24432710/overrides"] = [
+        {"id": 70 + n, "course_section_id": 800 + n, "due_at": d} for n, d in enumerate(due)]
+    return fake
+
+
+def checked_in_001(result: Result) -> list[str]:
+    return [o["student"] for o in json.loads(result.output)["outcomes"] if o["course"] == "bana4080-001"]
+
+
+def test_a_quiz_with_only_section_due_dates_is_checked_once_the_latest_has_passed() -> None:
+    fake = section_dates_only(fake_canvas(), "2027-01-23T04:59:00Z", "2027-01-25T04:59:00Z")
+    result = run(fake, None, "--json")
+    assert "Ada Lovelace" in checked_in_001(result)
+    assert "Week 2 Homework Quiz (section due dates, the latest Sun Jan 24)" in json.loads(result.output)["markdown"]
+
+
+def test_a_quiz_with_a_section_date_still_ahead_waits() -> None:
+    fake = section_dates_only(fake_canvas(), "2027-01-25T04:59:00Z", "2027-01-28T04:59:00Z")
+    assert checked_in_001(run(fake, None, "--json")) == []

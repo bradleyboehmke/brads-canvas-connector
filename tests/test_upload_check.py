@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 
 from canvas_connector.courses import EASTERN, Course
@@ -173,9 +174,14 @@ def test_a_later_good_reply_wins_over_an_earlier_bad_one() -> None:
     assert after_comment(bad, reply(et(1, 28, 9), GOOD))[0][0] == "fix_accepted"
 
 
-def test_no_reply_yet_inside_the_window_is_awaiting_and_nothing_after_it() -> None:
+def test_no_reply_yet_inside_the_window_is_awaiting() -> None:
     assert after_comment(reply(et(1, 27, 9)), now=et(2, 1, 9)) == [("awaiting_fix", None, "")]
-    assert after_comment(now=et(2, 3, 9)) == []
+
+
+def test_a_window_that_closed_with_no_reply_is_listed_for_a_week_then_dropped() -> None:
+    assert after_comment(now=et(2, 3, 9)) == [("window_closed", None, "")]
+    assert after_comment(now=et(2, 9, 23)) == [("window_closed", None, "")]
+    assert after_comment(now=et(2, 10, 9)) == []
 
 
 def test_files_on_someone_elses_comments_are_not_a_fix() -> None:
@@ -365,3 +371,9 @@ def test_a_skipped_challenge_that_isnt_homework_still_earns_the_point() -> None:
         md("### Challenge 2: Store performance check"), code("# Your code here"),
     )
     assert outcomes(quiz(taker(ADA, (UploadedFile("lab2.ipynb", marked),)))) == [("point", "Ada Lovelace", 1.0)]
+
+
+def test_renaming_the_quiz_after_the_comment_still_finds_the_fix() -> None:
+    ada = taker(ADA, (UploadedFile("lab2.html", b"<html></html>"),), score=0, comments=(ASKED, reply(et(1, 28, 9), GOOD)))
+    renamed = replace(quiz(ada), title="Week 2 Homework")
+    assert [o.kind for o in plan_check([renamed], ME, et(2, 1, 9)).outcomes] == ["fix_accepted"]

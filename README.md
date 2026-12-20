@@ -143,7 +143,7 @@ The Digest, the Week ahead and the Upload check preview also run on a cloud sche
 | `/digest Scheduled run` | `30 5 * * *` (daily 5:30) |
 | `/upload-check Scheduled run` | `15 6 * * 1` (Monday 6:15) |
 
-The cloud environment allows only package managers and the Canvas host, keeps the Canvas token in a network secret for that host, and sets `CANVAS_AUTH=proxy` and `CANVAS_BASE_URL` with no `CANVAS_DATA_DIR` ([ADR 0006](docs/adr/0006-canvas-token-as-a-network-secret.md)). Its setup script installs `uv` and runs `uv sync`. A failed run saves a `-failed.md` note beside the reports when Canvas can still be reached; otherwise the run history is the only record.
+The cloud environment allows only package managers, the Canvas host and Canvas's file storage (`*.inscloudgate.net`, where uploads go), keeps the Canvas token in a network secret for that host, and sets `CANVAS_AUTH=proxy` and `CANVAS_BASE_URL` with no `CANVAS_DATA_DIR` ([ADR 0006](docs/adr/0006-canvas-token-as-a-network-secret.md)). Its setup script installs `uv` and runs `uv sync`. A failed run saves a `-failed.md` note beside the reports when Canvas can still be reached; otherwise the run history is the only record.
 
 ### After a due date: collect the work
 

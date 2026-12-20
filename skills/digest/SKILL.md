@@ -37,6 +37,9 @@ Turn what came in since the last Digest into one short triage Brad can act on. T
 A Scheduled run is this Digest started by the cloud schedule rather than by Brad (`GLOSSARY.md`). Its cloud prompt is `/digest Scheduled run`: the words "Scheduled run" mark it as one and are not arguments for `canvas digest`. It counts as a full run, so the Memory file moves forward. Pinning `--term` makes it a partial run that leaves the Memory file alone, so a pinned schedule shows the same items every day until the pin comes off.
 
 - **No one is there to answer.** Follow every step through to saving. Where a step would ask Brad, write the question at the top of the triage instead.
+- **Run `canvas` as `uv run canvas`** when `canvas` isn't installed in the cloud environment.
+- **End with the file, not a summary.** Your last message is the triage as saved, then the full report (`markdown` from the JSON), word for word, so the session says exactly what the files in Canvas say.
+- **Keep a notification short.** If you send one, give counts only (or "failed" and the command), with no student names: it can show on a lock screen.
 - **Save and stop.** Save the report and the triage with `canvas desk save` (step 4), then stop. Never post, comment, clear, mark read, push to the repo or open a branch.
 - **Always save something.** With nothing new, the triage says "Nothing new" so a missing report means the run didn't happen.
 - **On failure**, save a note named like `2027-01-13-0530-failed.md` (Eastern date and time) with `canvas desk save <file> --kind digest`, saying which command failed and its error. When Canvas itself can't be reached or rejects the sign-in, the note can't be saved; the run history is the record.

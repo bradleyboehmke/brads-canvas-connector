@@ -32,6 +32,9 @@ Turn the Week ahead into a short plan Brad can work from on Monday. The vocabula
 A Scheduled run is this Week ahead started by the cloud schedule rather than by Brad (`GLOSSARY.md`). Its cloud prompt is `/week Scheduled run`: the words "Scheduled run" mark it as one and are not arguments for `canvas week`.
 
 - **No one is there to answer.** Follow every step through to saving. Where a step would ask Brad, write the question at the top of the triage instead.
+- **Run `canvas` as `uv run canvas`** when `canvas` isn't installed in the cloud environment.
+- **End with the file, not a summary.** Your last message is the triage as saved, then the full report (`markdown` from the JSON), word for word, so the session says exactly what the files in Canvas say.
+- **Keep a notification short.** If you send one, give counts only (or "failed" and the command), with no student names: it can show on a lock screen.
 - **Save and stop.** Save the report and the triage with `canvas desk save` (step 5), then stop. Never post an announcement, Release an item, move a date, mark a To-do done, push to the repo or open a branch.
 - **Always save something.** With nothing to flag, the triage says "Nothing to flag" so a missing report means the run didn't happen.
 - **On failure**, save a note named like `2027-01-11-0500-failed.md` (Eastern date and time) with `canvas desk save <file> --kind week`, saying which command failed and its error. When Canvas itself can't be reached or rejects the sign-in, the note can't be saved; the run history is the record.

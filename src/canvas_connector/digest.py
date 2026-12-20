@@ -238,4 +238,5 @@ def render_json(digest: Digest, report: str | None = None, partial: bool = False
         "end": digest.end.isoformat(),
         "courses": [c.qualified_name for c in digest.courses],
         "items": items,
+        "markdown": render_markdown(digest),
     }, indent=2)

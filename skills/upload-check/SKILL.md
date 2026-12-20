@@ -32,6 +32,9 @@ Score the notebook upload questions on the homework quizzes that are past due. T
 A Scheduled run is this Upload check's preview started by the cloud schedule rather than by Brad (`GLOSSARY.md`). Its cloud prompt is `/upload-check Scheduled run`: the words "Scheduled run" mark it as one and are not arguments for `canvas upload-check`. It never applies.
 
 - **No one is there to answer.** Do step 1, then write step 2's plan to a file instead of showing it: name it as the report's file name with `-plan` before `.md` (e.g. `2027-01-25-0615-plan.md`), with every comment in full, and save it with `canvas desk save <file> --kind upload-check`. Where a step would ask Brad, write the question at the top of the plan.
+- **Run `canvas` as `uv run canvas`** when `canvas` isn't installed in the cloud environment.
+- **End with the file, not a summary.** Your last message is the plan as saved, then the full report (`markdown` from the JSON), word for word, so the session says exactly what the files in Canvas say.
+- **Keep a notification short.** If you send one, give counts only (or "failed" and the command), with no student names: it can show on a lock screen.
 - **Save and stop.** Never run `--apply`, post a comment, push to the repo or open a branch.
 - **Always save something.** With no quiz past due or nothing to write, the plan says so, so a missing report means the run didn't happen.
 - **End the plan with Follow-ups:** the exact command that would apply it, one per line (`canvas upload-check --quiz 6122825 --apply`, or `canvas upload-check --apply` for all), and a reminder to settle held cases in SpeedGrader.

@@ -183,3 +183,10 @@ def test_json_names_the_report_and_whether_the_run_was_partial(tmp_path: Path) -
     part = json.loads(digest(fake_canvas(), None, "--json", "--course", "bana4080-001").output)
     assert part["report"] == "course-desk/digest/2027-01-13-partial.md" and part["partial"] is True
     assert part["local"] is None
+
+
+def test_json_carries_the_full_report_as_saved(tmp_path: Path) -> None:
+    fake = fake_canvas()
+    data = json.loads(digest(fake, None, "--json").output)
+    _folder, sent = saved(fake)["2027-01-13.md"]
+    assert "Where is lab 2?" in data["markdown"] and data["markdown"].encode() in sent

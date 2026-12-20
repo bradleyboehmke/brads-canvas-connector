@@ -37,6 +37,8 @@ In Claude Code, add the plugin with the skills:
 
 Set `CANVAS_API_TOKEN` and `CANVAS_BASE_URL` for your Canvas account, and `CANVAS_DATA_DIR` for the Student data folder. That folder must sit outside every git repository, since student work never goes in a repo ([ADR 0001](docs/adr/0001-student-data-outside-repos.md)); the connector refuses one inside a repo.
 
+In a cloud environment where a network secret adds the Canvas token to requests (a Scheduled run), set `CANVAS_AUTH=proxy` and `CANVAS_BASE_URL` instead of `CANVAS_API_TOKEN` ([ADR 0006](docs/adr/0006-canvas-token-as-a-network-secret.md)).
+
 Courses are named by number and section (`bana4080-001`), Offerings by number alone (`bana4080`), and Sandboxes by title. Commands use the latest Term with a published Course unless you pass `--term 27SS`.
 
 ## A Term with Canvassistant

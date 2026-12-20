@@ -14,6 +14,8 @@ import httpx
 
 TOKEN_VAR = "CANVAS_API_TOKEN"
 BASE_URL_VAR = "CANVAS_BASE_URL"
+AUTH_VAR = "CANVAS_AUTH"
+PROXY_AUTH = "proxy"  # a cloud run: Anthropic's proxy adds the token (ADR 0006)
 MAX_RATE_LIMIT_RETRIES = 3
 
 
@@ -41,26 +43,36 @@ class CanvasClient:
     def __init__(
         self,
         base_url: str,
-        token: str,
+        token: str | None,
         *,
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._http = httpx.Client(
             base_url=base_url.rstrip("/") + "/api/v1",
-            headers={"Authorization": f"Bearer {token}"},
+            headers={"Authorization": f"Bearer {token}"} if token else {},
             transport=transport,
             timeout=30.0,
         )
         self._sleep = sleep
+        self._proxy = token is None
         self.web_url = base_url.rstrip("/")  # Canvas's address in a browser, for links
         self._graphql_url = base_url.rstrip("/") + "/api/graphql"
 
     @classmethod
-    def from_env(cls, environ: Mapping[str, str]) -> CanvasClient:
+    def from_env(cls, environ: Mapping[str, str], *, transport: httpx.BaseTransport | None = None) -> CanvasClient:
+        """Build a client from the environment. With ``CANVAS_AUTH=proxy`` the
+        client sends no token: a network secret outside the run adds it."""
         token = environ.get(TOKEN_VAR, "").strip()
         base_url = environ.get(BASE_URL_VAR, "").strip()
-        if not token:
+        auth = environ.get(AUTH_VAR, "").strip()
+        if auth not in ("", PROXY_AUTH):
+            raise ConfigError(
+                f"{AUTH_VAR}={auth!r} is not a sign-in mode. Set {AUTH_VAR}={PROXY_AUTH} in a cloud "
+                f"environment whose network secret adds the token, or leave it unset to use {TOKEN_VAR}."
+            )
+        proxy = auth == PROXY_AUTH
+        if not token and not proxy:
             raise ConfigError(
                 f"{TOKEN_VAR} is not set. Create a token in Canvas "
                 f"(Account > Settings > New Access Token) and export it as {TOKEN_VAR}."
@@ -70,7 +82,7 @@ class CanvasClient:
                 f"{BASE_URL_VAR} is not set. Export your Canvas address, "
                 f"e.g. {BASE_URL_VAR}=https://canvas.example.edu"
             )
-        return cls(base_url, token)
+        return cls(base_url, None if proxy else token, transport=transport)
 
     def get(self, path: str, params: Mapping[str, Any] | None = None) -> Any:
         """GET one resource and return its JSON."""
@@ -116,7 +128,7 @@ class CanvasClient:
             {"name": name, "size": len(data), "content_type": content_type, "parent_folder_id": folder_id, "on_duplicate": on_duplicate},
         )
         request = self._http.build_request("POST", ticket["upload_url"], data=ticket.get("upload_params", {}), files={"file": (name, data, content_type)})
-        del request.headers["Authorization"]
+        request.headers.pop("Authorization", None)
         try:
             response = self._http.send(request)
         except httpx.HTTPError as exc:
@@ -163,6 +175,12 @@ class CanvasClient:
                 raise CanvasError("Canvas kept refusing requests (rate limit exceeded). Try again in a minute.")
             self._sleep(2.0**attempt)
         if response.status_code == 401:
+            if self._proxy:
+                raise CanvasAuthError(
+                    f"Canvas rejected the sign-in ({AUTH_VAR}={PROXY_AUTH}): the network secret for "
+                    f"{self.web_url.split('//')[-1]} is missing, expired or revoked. Create a new token "
+                    "in Canvas and replace the network secret in the cloud environment."
+                )
             raise CanvasAuthError(
                 f"Canvas rejected the API token: it is missing, expired or revoked. "
                 f"Create a new token in Canvas and update {TOKEN_VAR}."

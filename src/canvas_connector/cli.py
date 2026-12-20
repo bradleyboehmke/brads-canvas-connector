@@ -1536,7 +1536,6 @@ def question_range(text: str | None) -> range | None:
     return range(start, end + 1)
 
 
-
 def yes_no(flag: bool) -> str:
     return "yes" if flag else "no"
 

@@ -87,7 +87,6 @@ def week_bounds(day: date) -> tuple[datetime, datetime]:
     return start, datetime.combine(monday + WEEK, time(0), tzinfo=EASTERN)
 
 
-
 # --- Offerings ---
 
 
@@ -247,7 +246,6 @@ def _needs_a_fix(group: _Group, week: WeekAhead) -> list[str]:
     return lines
 
 
-
 def _due_this_week(group: _Group, week: WeekAhead) -> list[str]:
     def in_week(w: Work) -> bool:
         return w.due is not None and week.start <= w.due < week.end
@@ -339,7 +337,6 @@ def _still_open(group: _Group, week: WeekAhead) -> list[str]:
     return lines
 
 
-
 def _todos(group: _Group, week: WeekAhead) -> list[str]:
     first, last = week.start.astimezone(EASTERN).date(), week.end.astimezone(EASTERN).date()
     rows: list[tuple[int, date, str]] = []
@@ -409,7 +406,7 @@ def report_name(start: datetime, partial: bool) -> str:
     return report_file(start.astimezone(EASTERN).date().isoformat(), partial)
 
 
-def render_json(week: WeekAhead, saved: SavedReport | None = None, partial: bool = False) -> str:
+def render_json(week: WeekAhead, saved: SavedReport | None, partial: bool) -> str:
     gap_list = [
         {"course": course.qualified_name, "week": name, "week_start": start.astimezone(EASTERN).date().isoformat()}
         for course, name, start in week.gaps

@@ -49,9 +49,13 @@ def gather_course(
 
 def _due(client: CanvasClient, course: Course, raw: dict[str, Any]) -> datetime | None:
     """The quiz's due date or, when it has only per-section ones, the latest of
-    those, so every student is past due before anything is scored."""
+    those, so every student is past due before anything is scored. None when
+    some student has no due date: a section without one, or everyone else when
+    the quiz isn't limited to its sections."""
     if raw.get("due_at"):
         return parse_time(raw["due_at"])
+    if not raw.get("only_visible_to_overrides"):
+        return None
     overrides = client.get_all(f"/courses/{course.id}/assignments/{raw['assignment_id']}/overrides")
     dates = [parse_time(o["due_at"]) for o in overrides if o.get("due_at")]
     return max(dates) if dates and len(dates) == len(overrides) else None
@@ -138,6 +142,3 @@ def _comments(client: CanvasClient, raw: dict[str, Any], uid: int, me: int) -> t
             files = tuple(_downloaded(client, a) for a in c.get("attachments") or [])
         replies.append(Reply(author, parse_time(c["created_at"]), str(c.get("comment") or ""), files))
     return tuple(replies)
-
-
-# --- applying the plan ---

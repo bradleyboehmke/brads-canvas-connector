@@ -128,7 +128,6 @@ def report_name(now: datetime, partial: bool) -> str:
 # --- Rendering ---
 
 
-
 def _short(moment: datetime) -> str:
     local = moment.astimezone(EASTERN)
     return f"{local:%b} {local.day} {local.hour % 12 or 12}:{local:%M %p}"

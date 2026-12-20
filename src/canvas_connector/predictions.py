@@ -141,7 +141,6 @@ def curve(
 # --- labels and predictions files -------------------------------------------------
 
 
-
 def read_labels(path: Path, column: str = "Status", positive: str = "Left") -> list[int]:
     """The hidden labels, in test-set order: 1 for the positive class, 0 otherwise."""
     rows = _rows(path)
@@ -476,7 +475,7 @@ def report(students: Sequence[StudentResult], assignment: str, course: str, ques
     """Every student's status, AUC, Format penalty and notes, with those who
     need Recovery listed first."""
     title = f"# Question {question.number} predictions: {assignment}, {course}"
-    lines = [title, "", f"{plural(len(students), "submission")}: {counts_line([s.result for s in students])}.", ""]
+    lines = [title, "", f"{plural(len(students), 'submission')}: {counts_line([s.result for s in students])}.", ""]
     lines += ["## Needs recovery", ""]
     needs = [s for s in students if s.result.status == NEEDS_RECOVERY]
     lines += [f"- {s.name} ({s.folder}): {'; '.join(s.result.notes)}" for s in needs] or ["None."]
@@ -486,7 +485,6 @@ def report(students: Sequence[StudentResult], assignment: str, course: str, ques
         notes = "; ".join(s.result.notes).replace("|", "\\|")
         lines.append(f"| {s.name} | {s.result.status} | {auc} | {s.result.penalty} | {notes} |")
     return "\n".join(lines) + "\n"
-
 
 
 def still_matches(recorded: Result, rescored: Result) -> bool:

@@ -17,11 +17,15 @@ def day(moment: datetime | date) -> str:
 def day_time(moment: datetime) -> str:
     """``Mon Jan 25 9:00 AM``."""
     local = moment.astimezone(EASTERN)
-    return f"{day(local)} {local.hour % 12 or 12}:{local:%M %p}"
+    return f"{day(local)} {_time(local)}"
 
 
 def stamp(moment: datetime) -> str:
     """``Mon Jan 25, 2027 9:00 AM ET``: when a report was run."""
     local = moment.astimezone(EASTERN)
-    return f"{day(local)}, {local.year} {local.hour % 12 or 12}:{local:%M %p} ET"
+    return f"{day(local)}, {local.year} {_time(local)} ET"
 
+
+def _time(local: datetime) -> str:
+    """``9:00 AM``."""
+    return f"{local.hour % 12 or 12}:{local:%M %p}"

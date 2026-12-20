@@ -378,3 +378,9 @@ def test_renaming_the_quiz_after_the_comment_still_finds_the_fix() -> None:
     ada = taker(ADA, (UploadedFile("lab2.html", b"<html></html>"),), score=0, comments=(ASKED, reply(et(1, 28, 9), GOOD)))
     renamed = replace(quiz(ada), title="Week 2 Homework")
     assert [o.kind for o in plan_check([renamed], ME, et(2, 1, 9)).outcomes] == ["fix_accepted"]
+
+
+def test_a_comment_for_question_1_is_not_one_for_question_12() -> None:
+    asked_1 = Reply(ME, COMMENTED, ASKED.text.replace("For question 12 ", "For question 1 "))
+    ada = taker(ADA, (UploadedFile("lab2.html", b"<html></html>"),), score=0, comments=(asked_1,))
+    assert outcomes(quiz(ada), now=et(2, 1, 9)) == []

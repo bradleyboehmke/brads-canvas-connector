@@ -288,7 +288,7 @@ def test_a_quiz_with_every_upload_scored_downloads_nothing(tmp_path: Path) -> No
 def section_dates_only(fake: FakeCanvas, *due: str) -> FakeCanvas:
     """Week 2's quiz with no main due date in 001, only per-section ones."""
     quizzes = fake.routes["/courses/1932720/quizzes"]
-    fake.routes["/courses/1932720/quizzes"] = [{**quizzes[0], "due_at": None}, *quizzes[1:]]
+    fake.routes["/courses/1932720/quizzes"] = [{**quizzes[0], "due_at": None, "only_visible_to_overrides": True}, *quizzes[1:]]
     fake.routes["/courses/1932720/assignments/24432710/overrides"] = [
         {"id": 70 + n, "course_section_id": 800 + n, "due_at": d} for n, d in enumerate(due)]
     return fake
@@ -307,4 +307,11 @@ def test_a_quiz_with_only_section_due_dates_is_checked_once_the_latest_has_passe
 
 def test_a_quiz_with_a_section_date_still_ahead_waits() -> None:
     fake = section_dates_only(fake_canvas(), "2027-01-25T04:59:00Z", "2027-01-28T04:59:00Z")
+    assert checked_in_001(run(fake, None, "--json")) == []
+
+
+def test_a_quiz_open_to_everyone_with_no_main_due_date_waits() -> None:
+    fake = section_dates_only(fake_canvas(), "2027-01-23T04:59:00Z")
+    quizzes = fake.routes["/courses/1932720/quizzes"]
+    fake.routes["/courses/1932720/quizzes"] = [{**quizzes[0], "only_visible_to_overrides": False}, *quizzes[1:]]
     assert checked_in_001(run(fake, None, "--json")) == []

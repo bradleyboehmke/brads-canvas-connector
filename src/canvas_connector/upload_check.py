@@ -311,8 +311,6 @@ def _fix(
     return None
 
 
-
-
 # --- wrong files ---
 
 
@@ -440,7 +438,7 @@ def report_name(now: datetime, partial: bool) -> str:
     return report_file(f"{now.astimezone(EASTERN):%Y-%m-%d-%H%M}", partial)
 
 
-def render_json(check: UploadCheck, applied: bool, saved: SavedReport | None = None, partial: bool = False) -> str:
+def render_json(check: UploadCheck, applied: bool, saved: SavedReport | None, partial: bool) -> str:
     labels = course_labels(check.courses)
     return json.dumps({
         **report_fields(saved, partial),

@@ -8,6 +8,7 @@ the report, without calling Canvas."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -25,7 +26,7 @@ FIX_ACCEPTED = "fix_accepted"
 FIX_LATE = "fix_late"
 FIX_BAD = "fix_bad"
 AWAITING_FIX = "awaiting_fix"
-HELD_STARTER = "held_starter"
+HELD_PART_B = "held_part_b"
 HELD_IDENTICAL = "held_identical"
 FIX_THANKS = "Got it, thanks!\nBrad"
 FIX_WINDOW = timedelta(days=7)
@@ -51,16 +52,12 @@ class Reply:
 
 @dataclass(frozen=True)
 class UploadQuestion:
-    """A file-upload question: its Canvas id, number in the quiz, points, the
-    lab week its text names, and that lab's starter code cells (None, with the
-    reason in ``starter_note``, when no single starter notebook was found)."""
+    """A file-upload question: its Canvas id, number in the quiz, points and the lab week its text names."""
 
     id: int
     number: int
     points: float
     week: int | None
-    starter: tuple[str, ...] | None = None
-    starter_note: str = ""
 
 
 @dataclass(frozen=True)
@@ -203,13 +200,45 @@ def _cells(file: UploadedFile) -> tuple[tuple[str, str], ...]:
     return tuple((str(c.get("cell_type")) if isinstance(c, dict) else "", _source(c)) for c in found["cells"])
 
 
-def _code(file: UploadedFile) -> tuple[str, ...]:
-    return tuple(source for kind, source in _cells(file) if kind == "code")
+_PART_B = re.compile(r"^##\s*Part\s+B\b", re.IGNORECASE)
+_SECTION = re.compile(r"^#{1,2}\s")  # a level-1 or level-2 heading ends Part B
+_CHALLENGE = re.compile(r"^###\s+(.+?)\s*$")
+_BLANK = re.compile(r"_{3,}")
+HOMEWORK_MARKER = "📝 Homework question"  # how a lab marks a Part B challenge that's graded
 
 
-def code_cells(data: bytes) -> tuple[str, ...] | None:
-    """A notebook's code cell sources, as the starter check compares them, or None when it isn't a notebook."""
-    return _code(UploadedFile("", data)) if read_notebook(data) is not None else None
+def unfinished_part_b(file: UploadedFile) -> str | None:
+    """Why the notebook's Part B isn't finished, or None when it is. Part B
+    runs from its "## Part B" heading to the next level-1 or level-2 heading.
+    When it marks challenges as homework questions ("📝 Homework question"),
+    only their code cells are checked; otherwise every Part B code cell is.
+    A cell is unfinished when it still has a ____ blank or holds only comments."""
+    inside, found, challenge, n = False, False, "", 0
+    marked: set[str] = set()
+    cells: list[tuple[str, bool]] = []  # (challenge, unfinished) for each Part B code cell
+    for kind, source in _cells(file):
+        lines = source.splitlines()
+        if kind == "markdown":
+            for line in lines:
+                if _PART_B.match(line):
+                    inside, found = True, True
+                elif inside and _SECTION.match(line):
+                    inside = False
+                elif inside and (heading := _CHALLENGE.match(line)):
+                    challenge = heading.group(1)
+            if inside and HOMEWORK_MARKER in source:
+                marked.add(challenge)
+            continue
+        if not inside or kind != "code":
+            continue
+        n += 1
+        written = [line for line in lines if line.strip() and not line.strip().startswith("#")]
+        cells.append((challenge or f"cell {n}", not written or _BLANK.search(source) is not None))
+    if not found:
+        return "no Part B section found"
+    checked = [(c, unfinished) for c, unfinished in cells if not marked or c in marked]
+    open_ = list(dict.fromkeys(c for c, unfinished in checked if unfinished))
+    return f"Part B unfinished: {', '.join(open_)}" if open_ else None
 
 
 def _settle(
@@ -225,8 +254,8 @@ def _settle(
         return Outcome(ZERO_NO_FILE, q, t, question, 0)
     notebook = next((f for f in answer.files if wrong_file(f) is None), None)
     if notebook is not None:
-        if question.starter is not None and _code(notebook) == tuple(s.strip() for s in question.starter):
-            return Outcome(HELD_STARTER, q, t, question, detail=f"{notebook.name}: the starter's code cells, unchanged")
+        if (unfinished := unfinished_part_b(notebook)) is not None:
+            return Outcome(HELD_PART_B, q, t, question, detail=f"{notebook.name}: {unfinished}")
         return Outcome(POINT, q, t, question, question.points, detail=notebook.name, notebook=notebook)
     problem = wrong_file(answer.files[0])
     assert problem is not None
@@ -254,6 +283,8 @@ def _fix(
     if on_time:
         at, c, f = on_time[0]
         used.add(at)
+        if (unfinished := unfinished_part_b(f)) is not None:
+            return Outcome(HELD_PART_B, q, t, question, zero, detail=f"fix {f.name}, sent {short(c.when)}: {unfinished}")
         return Outcome(FIX_ACCEPTED, q, t, question, question.points, FIX_THANKS, f"{f.name}, sent {short(c.when)}")
     if good:
         _at, c, f = good[0]
@@ -342,7 +373,7 @@ LABELS = {  # each outcome's line in the report, in report order; True: one line
     POINT: ("Point", False),
     ZERO_WITH_COMMENT: ("Zero, wrong file", True),
     ZERO_NO_FILE: ("Zero, no file", False),
-    HELD_STARTER: ("Held, unchanged starter", True),
+    HELD_PART_B: ("Held, Part B unfinished", True),
     HELD_IDENTICAL: ("Held, identical notebooks", True),
     FIX_ACCEPTED: ("Fix accepted", True),
     FIX_LATE: ("Fix sent after the window", True),
@@ -355,7 +386,7 @@ def _points(points: float) -> str:
     return f"{points:g} pt" if points == 1 else f"{points:g} pts"
 
 
-def _question_lines(found: list[Outcome], runs: list[QuizRun], number: int) -> list[str]:
+def _question_lines(found: list[Outcome], number: int) -> list[str]:
     q = found[0].question
     lab = f": Week {q.week} Lab" if q.week is not None else ""
     lines = [f"### Question {number}{lab} ({_points(q.points)})", ""]
@@ -367,12 +398,6 @@ def _question_lines(found: list[Outcome], runs: list[QuizRun], number: int) -> l
             lines += [f"- {label} ({len(mine)}):", *(f"  - {_who(o)}: {o.detail}" for o in mine)]
         else:
             lines.append(f"- {label} ({len(mine)}): {', '.join(_who(o) for o in mine)}")
-    notes: dict[str, list[str]] = {}
-    for run in runs:
-        for rq in run.questions:
-            if rq.number == number and rq.starter is None and rq.starter_note:
-                notes.setdefault(rq.starter_note, []).append(run.course.section or run.course.short_name)
-    lines += [f"- Starter check skipped ({', '.join(where)}): {note}" for note, where in notes.items()]
     return lines + [""]
 
 
@@ -383,18 +408,15 @@ def render_markdown(check: UploadCheck, applied: bool) -> str:
             "Preview: nothing was written to Canvas. Run `canvas upload-check --apply` to write the scores and comments below.",
             "", f"Courses: {', '.join(labels[c.id] for c in check.courses) or 'none'}.", ""]
     groups: dict[tuple[Any, ...], list[Outcome]] = {}
-    runs: dict[tuple[Any, ...], list[QuizRun]] = {}
-    for run in check.quizzes:
-        runs.setdefault((offering_key(run.course), run.title), []).append(run)
     for o in check.outcomes:
         groups.setdefault((offering_key(o.quiz.course), o.quiz.title), []).append(o)
     if not groups:
         out += ["No upload questions to score.", ""]
-    for key, found in groups.items():
+    for found in groups.values():
         course = found[0].quiz.course
         out += [f"## {course.offering or course.short_name}: {found[0].quiz.title}", ""]
         for number in dict.fromkeys(o.question.number for o in found):
-            out += _question_lines([o for o in found if o.question.number == number], runs[key], number)
+            out += _question_lines([o for o in found if o.question.number == number], number)
     commented = [o for o in check.outcomes if o.comment]
     if commented:
         out += ["## Comments", ""]

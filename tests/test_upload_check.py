@@ -25,22 +25,33 @@ C2 = Course(1932740, "(27SS-Full) DATA MINING AND ANALYSIS (002)", "2271-1_22BAN
 ADA = Student(11, "Ada Lovelace", "Lovelace, Ada")
 GRACE = Student(12, "Grace Hopper", "Hopper, Grace")
 ALAN = Student(13, "Alan Turing", "Turing, Alan")
-STARTER = ("import pandas as pd", "# your code here")
+PART_B = "## Part B: Challenges"
 
 
 def et(month: int, day: int, hour: int, minute: int = 0) -> datetime:
     return datetime(2027, month, day, hour, minute, tzinfo=EASTERN)
 
 
-def notebook(*code: str, markdown: tuple[str, ...] = (), **metadata: object) -> bytes:
-    cells: list[dict[str, object]] = [{"cell_type": "markdown", "source": m, "metadata": {}} for m in markdown]
-    cells += [{"cell_type": "code", "source": c, "metadata": metadata, "outputs": [], "execution_count": None} for c in code]
-    return json.dumps({"cells": cells, "metadata": metadata, "nbformat": 4, "nbformat_minor": 5}).encode()
+def md(text: str) -> dict[str, object]:
+    return {"cell_type": "markdown", "source": text, "metadata": {}}
 
 
-def question(qid: int = 501, number: int = 12, points: float = 1.0, week: int | None = 2,
-             starter: tuple[str, ...] | None = STARTER, starter_note: str = "") -> UploadQuestion:
-    return UploadQuestion(qid, number, points, week, starter, starter_note)
+def code(text: str, **metadata: object) -> dict[str, object]:
+    return {"cell_type": "code", "source": text, "metadata": metadata, "outputs": [], "execution_count": None}
+
+
+def cells_notebook(*cells: dict[str, object], **metadata: object) -> bytes:
+    return json.dumps({"cells": list(cells), "metadata": metadata, "nbformat": 4, "nbformat_minor": 5}).encode()
+
+
+def notebook(*source: str, markdown: tuple[str, ...] = (), **metadata: object) -> bytes:
+    """A notebook with the markdown cells, then a Part B heading and the code cells (when there are any)."""
+    head = [md(m) for m in markdown] + ([md(PART_B)] if source else [])
+    return cells_notebook(*head, *(code(c, **metadata) for c in source), **metadata)
+
+
+def question(qid: int = 501, number: int = 12, points: float = 1.0, week: int | None = 2) -> UploadQuestion:
+    return UploadQuestion(qid, number, points, week)
 
 
 def taker(student: Student, files: tuple[UploadedFile, ...] | None, *, score: float | None = None,
@@ -180,17 +191,37 @@ def test_a_comment_whose_zero_never_reached_canvas_gets_the_zero_but_no_second_c
     assert after_comment(score=None, now=et(2, 3, 9)) == [("zero_with_comment", 0, "")]
 
 
-def test_an_unchanged_starter_notebook_is_held_with_no_score() -> None:
-    unchanged = UploadedFile("lab2.ipynb", notebook(*STARTER, markdown=("My notes",)))
-    edited = UploadedFile("lab2.ipynb", notebook("import pandas as pd", "df = pd.read_csv('x.csv')  # your code here"))
-    assert outcomes(quiz(taker(ADA, (unchanged,)), taker(GRACE, (edited,)))) == [
-        ("held_starter", "Ada Lovelace", None), ("point", "Grace Hopper", 1.0)]
+def test_a_part_b_with_a_blank_or_a_comment_only_cell_is_held_naming_the_challenges() -> None:
+    unfinished = cells_notebook(
+        md("## Part A: Guided practice"), code("# Your code here"),  # Part A isn't checked
+        md(PART_B), md("### Challenge 1: Ticket revenue"), code("total_revenue = ______ * ______"),
+        md("### Challenge 2: Budget"), code("budget = 500\nprint(budget > 400)"),
+        md("### Challenge 3: Pizza"), code("# Your code here\n\n"),
+        md("## Extension (optional)"), code("# Your code here"),  # nor the Extension
+    )
+    found = one(quiz(taker(ADA, (UploadedFile("lab2.ipynb", unfinished),))))
+    assert (found.kind, found.score) == ("held_part_b", None)
+    assert found.detail == "lab2.ipynb: Part B unfinished: Challenge 1: Ticket revenue, Challenge 3: Pizza"
 
 
-def test_without_a_single_starter_the_starter_check_is_skipped() -> None:
-    unchanged = UploadedFile("lab2.ipynb", notebook(*STARTER))
-    q = quiz(taker(ADA, (unchanged,)), questions=(question(starter=None, starter_note="no lab-02 notebook"),))
-    assert outcomes(q) == [("point", "Ada Lovelace", 1.0)]
+def test_a_finished_part_b_earns_the_point() -> None:
+    finished = cells_notebook(
+        md("## Part A: Guided practice"), code("# Your code here"),
+        md(PART_B), md("### Challenge 1"), code("total_revenue = 56 * 10.50"),
+        md("### Challenge 3"), code("# area of a pizza\narea = 3.14 * 7 ** 2"),
+        md("## Wrap-up"),
+    )
+    assert outcomes(quiz(taker(ADA, (UploadedFile("lab2.ipynb", finished),)))) == [("point", "Ada Lovelace", 1.0)]
+
+
+def test_a_notebook_with_no_part_b_is_held() -> None:
+    found = one(quiz(taker(ADA, (UploadedFile("lab2.ipynb", cells_notebook(md("## Part A"), code("x = 1"))),))))
+    assert (found.kind, found.detail) == ("held_part_b", "lab2.ipynb: no Part B section found")
+
+
+def test_a_fix_with_an_unfinished_part_b_is_held_not_scored() -> None:
+    blank = UploadedFile("lab2.ipynb", notebook("x = ____"))
+    assert after_comment(reply(et(1, 27, 9), blank))[0][:2] == ("held_part_b", None)
 
 
 def test_identical_notebooks_across_both_sections_are_all_held() -> None:
@@ -218,8 +249,7 @@ def test_the_report_lists_each_question_by_outcome_with_the_comments_to_post() -
     q1 = quiz(taker(ADA, (UploadedFile("lab2.ipynb", notebook("x = 1")),)),
               taker(ALAN, (UploadedFile("lab2.html", b"<html></html>"),)),
               taker(edsger, None))
-    q2 = quiz(taker(GRACE, (UploadedFile("lab2.ipynb", notebook(*STARTER)),)), course=C2,
-              questions=(question(starter=None, starter_note="no lab-02 notebook in uc-bana-4080/labs"),))
+    q2 = quiz(taker(GRACE, (UploadedFile("lab2.ipynb", notebook("y = 2")),)), course=C2)
     md = render_markdown(plan_check([q1, q2], ME, NOW, failed=[(C2, "Canvas said no")]), applied=False)
     assert md == """# Upload check, Tue Jan 26, 2027 9:00 AM ET
 
@@ -235,7 +265,6 @@ Courses: bana4080-001, bana4080-002.
 - Zero, wrong file (1):
   - 001 Alan Turing: lab2.html is an HTML file
 - Zero, no file (1): 001 Edsger Dijkstra
-- Starter check skipped (002): no lab-02 notebook in uc-bana-4080/labs
 
 ## Comments
 
@@ -259,11 +288,11 @@ Brad
 def test_held_cases_and_fixes_have_a_line_each_with_the_reason() -> None:
     ada = taker(ADA, (UploadedFile("lab2.html", b"<html></html>"),), score=0,
                 comments=(ASKED, reply(et(1, 27, 9), GOOD)))
-    grace = taker(GRACE, (UploadedFile("lab2.ipynb", notebook(*STARTER)),))
+    grace = taker(GRACE, (UploadedFile("lab2.ipynb", notebook("# Your code here")),))
     md = render_markdown(plan_check([quiz(ada, grace)], ME, NOW), applied=True)
     assert "Applied: the scores and comments below were written to Canvas." in md
     assert "- Fix accepted (1):\n  - 001 Ada Lovelace: lab2.ipynb, sent Wed Jan 27 9:00 AM\n" in md
-    assert "- Held, unchanged starter (1):\n  - 001 Grace Hopper: lab2.ipynb: the starter's code cells, unchanged\n" in md
+    assert "- Held, Part B unfinished (1):\n  - 001 Grace Hopper: lab2.ipynb: Part B unfinished: cell 1\n" in md
     assert "### 001 Ada Lovelace: Week 2 Homework Quiz, question 12\n\nGot it, thanks!\nBrad\n" in md
 
 
@@ -313,3 +342,26 @@ def test_a_notebook_with_only_markdown_cells_has_no_code_and_scores_zero() -> No
     assert found.comment.split("\n\n")[1] == (
         "For question 12 on the Week 2 Homework Quiz, the notebook you uploaded (lab2.ipynb) has no code cells, "
         "so that question is a zero for now.")
+
+
+HOMEWORK = "> **📝 Homework question.** You'll be asked: what is the total revenue?"
+
+
+def test_only_the_homework_question_challenges_must_be_finished_when_the_lab_marks_them() -> None:
+    marked = cells_notebook(
+        md(PART_B),
+        md(f"### Challenge 1: Ticket revenue\n\n{HOMEWORK}"), code("total_revenue = 56 * 10.50"),
+        md("### Challenge 2: Pizza"), md(HOMEWORK), code("# Your code here"),
+        md("### Challenge 3: Store performance check"), code("# Your code here"),  # not a homework question
+        md("## Extension (optional)"),
+    )
+    found = one(quiz(taker(ADA, (UploadedFile("lab2.ipynb", marked),))))
+    assert (found.kind, found.detail) == ("held_part_b", "lab2.ipynb: Part B unfinished: Challenge 2: Pizza")
+
+
+def test_a_skipped_challenge_that_isnt_homework_still_earns_the_point() -> None:
+    marked = cells_notebook(
+        md(PART_B), md(f"### Challenge 1: Ticket revenue\n\n{HOMEWORK}"), code("total_revenue = 56 * 10.50"),
+        md("### Challenge 2: Store performance check"), code("# Your code here"),
+    )
+    assert outcomes(quiz(taker(ADA, (UploadedFile("lab2.ipynb", marked),)))) == [("point", "Ada Lovelace", 1.0)]

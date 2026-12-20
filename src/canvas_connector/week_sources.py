@@ -10,8 +10,9 @@ from typing import Any
 from canvas_connector.client import CanvasClient, CanvasError
 from canvas_connector.courses import Course
 from canvas_connector.digest_sources import parse_time, staff_ids, unanswered_items
+from canvas_connector.eastern import day_time
 from canvas_connector.roster import Student, list_students
-from canvas_connector.week import WEEK, CourseWeek, Posting, Unread, Work, when
+from canvas_connector.week import WEEK, CourseWeek, Posting, Unread, Work
 
 SUBMISSIONS_QUERY = """
 query WeekSubmissions($course: ID!, $after: String) {
@@ -78,7 +79,7 @@ def _hidden(client: CanvasClient, course: Course, assignments: Sequence[dict[str
             if module.get("published") is False:
                 reasons[int(linked["id"])] = f'in unpublished module "{name}"'
             elif unlock is not None and due is not None and unlock > due:
-                reasons[int(linked["id"])] = f'in module "{name}", locked until {when(unlock)}'
+                reasons[int(linked["id"])] = f'in module "{name}", locked until {day_time(unlock)}'
     return reasons
 
 

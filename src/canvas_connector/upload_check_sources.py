@@ -1,30 +1,24 @@
 """The Upload check's sources: each due quiz's notebook upload questions and
-answers read from Canvas, and the writes an applied run makes."""
+answers, read from Canvas. The writes an applied run makes are in upload_check_apply."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
-from canvas_connector.client import CanvasClient, CanvasError
-from canvas_connector.courses import EASTERN, Course
+from canvas_connector.client import CanvasClient
+from canvas_connector.courses import Course
 from canvas_connector.digest_sources import parse_time
 from canvas_connector.notebooks import TEST_STUDENT
 from canvas_connector.quiz_answers import is_scored, plain
 from canvas_connector.roster import Student
-from canvas_connector.submissions import DATA_DIR_VAR, course_folder, latest_attempt
+from canvas_connector.submissions import latest_attempt
 from canvas_connector.upload_check import (
-    FIX_ACCEPTED,
-    ZERO_NO_FILE,
     Answer,
-    Outcome,
     QuizRun,
     Reply,
     Taker,
-    UploadCheck,
     UploadedFile,
     UploadQuestion,
 )
@@ -40,15 +34,31 @@ def gather_course(
     submitted attempt's upload answers. Raises CanvasError when Canvas can't be read."""
     runs = []
     for raw in client.get_all(f"/courses/{course.id}/quizzes"):
-        if not raw.get("published") or not raw.get("due_at") or parse_time(raw["due_at"]) > now:
+        if not raw.get("published") or not raw.get("assignment_id") or (quiz is not None and not _matches(raw, quiz)):
             continue
-        if not raw.get("assignment_id") or (quiz is not None and not _matches(raw, quiz)):
+        due = _due(client, course, raw)
+        if due is None or due > now:
             continue
         questions = _upload_questions(client, course, int(raw["id"]))
         if questions:
             runs.append(QuizRun(course, int(raw["assignment_id"]), int(raw["id"]), str(raw.get("title") or "").strip(),
-                                questions, _takers(client, course, raw, questions, me)))
+                                questions, _takers(client, course, raw, questions, me),
+                                section_due=None if raw.get("due_at") else due))
     return runs
+
+
+def _due(client: CanvasClient, course: Course, raw: dict[str, Any]) -> datetime | None:
+    """The quiz's due date or, when it has only per-section ones, the latest of
+    those, so every student is past due before anything is scored. None when
+    some student has no due date: a section without one, or everyone else when
+    the quiz isn't limited to its sections."""
+    if raw.get("due_at"):
+        return parse_time(raw["due_at"])
+    if not raw.get("only_visible_to_overrides"):
+        return None
+    overrides = client.get_all(f"/courses/{course.id}/assignments/{raw['assignment_id']}/overrides")
+    dates = [parse_time(o["due_at"]) for o in overrides if o.get("due_at")]
+    return max(dates) if dates and len(dates) == len(overrides) else None
 
 
 def _matches(raw: dict[str, Any], quiz: str) -> bool:
@@ -111,7 +121,11 @@ def _takers(
 
 
 def _answer_file(client: CanvasClient, file_id: Any) -> UploadedFile:
-    file = client.get(f"/files/{file_id}")
+    return _downloaded(client, client.get(f"/files/{file_id}"))
+
+
+def _downloaded(client: CanvasClient, file: dict[str, Any]) -> UploadedFile:
+    """A Canvas file (from /files or a comment's attachments) with its bytes."""
     return UploadedFile(str(file.get("display_name") or file.get("filename") or ""), client.download(str(file["url"])))
 
 
@@ -125,87 +139,6 @@ def _comments(client: CanvasClient, raw: dict[str, Any], uid: int, me: int) -> t
         author = int(c.get("author_id") or 0)
         files: tuple[UploadedFile, ...] = ()
         if brad_commented and author == uid:
-            files = tuple(UploadedFile(str(a.get("display_name") or a.get("filename") or ""), client.download(str(a["url"])))
-                          for a in c.get("attachments") or [])
+            files = tuple(_downloaded(client, a) for a in c.get("attachments") or [])
         replies.append(Reply(author, parse_time(c["created_at"]), str(c.get("comment") or ""), files))
     return tuple(replies)
-
-
-# --- applying the plan ---
-
-
-def apply_check(client: CanvasClient, check: UploadCheck) -> None:
-    """Write each student's planned scores (one update per quiz submission),
-    then their comments; a comment goes only once its zero is in Canvas. A
-    write Canvas refuses is noted in the check's write_errors, and in
-    unwritten or uncommented, and the rest still go through."""
-    by_taker: dict[tuple[int, int, int], list[Outcome]] = {}
-    for o in check.outcomes:
-        if o.score is not None or o.comment:
-            by_taker.setdefault((o.quiz.course.id, o.quiz.quiz_id, o.taker.student.id), []).append(o)
-    for found in by_taker.values():
-        first = found[0]
-        where = f"{first.quiz.course.short_name} {first.taker.student.name}, {first.quiz.title}"
-        scores = {str(o.question.id): {"score": o.score} for o in found if o.score is not None}
-        try:
-            if scores:
-                client.put(f"/courses/{first.quiz.course.id}/quizzes/{first.quiz.quiz_id}/submissions/{first.taker.quiz_submission_id}",
-                           {"quiz_submissions": [{"attempt": first.taker.attempt, "questions": scores}]})
-        except CanvasError as exc:
-            check.write_errors.append(f"{where}: {exc}")
-            check.unwritten += found
-            continue
-        for o in (o for o in found if o.comment):
-            try:
-                client.put(f"/courses/{o.quiz.course.id}/assignments/{o.quiz.assignment_id}/submissions/{o.taker.student.id}",
-                           {"comment": {"text_comment": o.comment}})
-            except CanvasError as exc:
-                check.write_errors.append(f"{where}: comment not added: {exc}")
-                check.uncommented.append(o)
-
-
-def _count(n: int, one: str, many: str) -> str:
-    return f"{n} {one if n == 1 else many}"
-
-
-def log_changes(environ: Mapping[str, str], check: UploadCheck, report: str) -> list[Path]:
-    """Add an entry to each changed Course's change log under CANVAS_DATA_DIR,
-    one line per quiz. Returns the logs written; none when the folder isn't set."""
-    if not environ.get(DATA_DIR_VAR, "").strip():
-        return []
-    root = Path(environ[DATA_DIR_VAR]).expanduser()
-    written = []
-    for course in check.courses:
-        lines = []
-        for run in (r for r in check.quizzes if r.course.id == course.id):
-            done = [o for o in check.outcomes if o.quiz is run and (o.score is not None or o.comment)
-                    and not any(o is u for u in check.unwritten)]
-            if not done:
-                continue
-            points = sum(1 for o in done if o.kind != FIX_ACCEPTED and o.score)
-            wrong = [o for o in done if o.score == 0 and o.kind != ZERO_NO_FILE]
-            commented = sum(1 for o in wrong if o.comment and not any(o is u for u in check.uncommented))
-            parts = [_count(points, "point", "points")] if points else []
-            if wrong:
-                said = "commented" if commented == len(wrong) else f"{commented} commented"
-                parts.append(f"{_count(len(wrong), 'zero', 'zeros')} for a wrong file ({said})")
-            no_file = sum(1 for o in done if o.kind == ZERO_NO_FILE)
-            if no_file:
-                parts.append(f"{_count(no_file, 'zero', 'zeros')} for no file")
-            fixed = sum(1 for o in done if o.kind == FIX_ACCEPTED)
-            if fixed:
-                parts.append(f"{_count(fixed, 'fix', 'fixes')} accepted (point given, thanked)")
-            lines.append(f"- {run.title} (quiz {run.quiz_id}): {', '.join(parts)}")
-        if not lines:
-            continue
-        path = course_folder(root, course) / "course-log" / "CHANGELOG.md"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        header = "" if path.exists() else f"# {course.qualified_name} course change log\n"
-        today = check.now.astimezone(EASTERN).date().isoformat()
-        entry = (f"\n## {today}: Upload check\n\n"
-                 "**Why:** scored the homework notebook upload questions after the due date with "
-                 f"`canvas upload-check --apply`, after Brad saw the preview. Report: {report}.\n\n" + "\n".join(lines) + "\n")
-        with path.open("a", encoding="utf-8") as log:
-            log.write(header + entry)
-        written.append(path)
-    return written

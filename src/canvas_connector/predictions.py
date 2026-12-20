@@ -30,6 +30,7 @@ from canvas_connector.quiz_grading import (
     QuestionNow,
     QuizQuestion,
 )
+from canvas_connector.wording import plural
 
 
 def roc_auc(labels: Sequence[int], scores: Sequence[float]) -> float:
@@ -138,7 +139,6 @@ def curve(
 
 
 # --- labels and predictions files -------------------------------------------------
-
 
 
 def read_labels(path: Path, column: str = "Status", positive: str = "Left") -> list[int]:
@@ -475,7 +475,7 @@ def report(students: Sequence[StudentResult], assignment: str, course: str, ques
     """Every student's status, AUC, Format penalty and notes, with those who
     need Recovery listed first."""
     title = f"# Question {question.number} predictions: {assignment}, {course}"
-    lines = [title, "", f"{plural_submissions(len(students))}: {counts_line([s.result for s in students])}.", ""]
+    lines = [title, "", f"{plural(len(students), 'submission')}: {counts_line([s.result for s in students])}.", ""]
     lines += ["## Needs recovery", ""]
     needs = [s for s in students if s.result.status == NEEDS_RECOVERY]
     lines += [f"- {s.name} ({s.folder}): {'; '.join(s.result.notes)}" for s in needs] or ["None."]
@@ -485,10 +485,6 @@ def report(students: Sequence[StudentResult], assignment: str, course: str, ques
         notes = "; ".join(s.result.notes).replace("|", "\\|")
         lines.append(f"| {s.name} | {s.result.status} | {auc} | {s.result.penalty} | {notes} |")
     return "\n".join(lines) + "\n"
-
-
-def plural_submissions(count: int) -> str:
-    return f"{count} submission" if count == 1 else f"{count} submissions"
 
 
 def still_matches(recorded: Result, rescored: Result) -> bool:

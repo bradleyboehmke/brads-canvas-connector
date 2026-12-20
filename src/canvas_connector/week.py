@@ -8,11 +8,12 @@ import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
-from pathlib import Path
 
+from canvas_connector.course_desk import SavedReport, report_fields, report_file
 from canvas_connector.courses import EASTERN, Course, offering_key
-from canvas_connector.digest import course_labels, stamp
+from canvas_connector.digest import course_labels
 from canvas_connector.digest_sources import Item
+from canvas_connector.eastern import day, day_time, stamp
 from canvas_connector.roster import Student
 from canvas_connector.todos import Todo, group_todos
 
@@ -84,11 +85,6 @@ def week_bounds(day: date) -> tuple[datetime, datetime]:
     monday = day - timedelta(days=day.weekday())
     start = datetime.combine(monday, time(0), tzinfo=EASTERN)
     return start, datetime.combine(monday + WEEK, time(0), tzinfo=EASTERN)
-
-
-def when(moment: datetime) -> str:
-    local = moment.astimezone(EASTERN)
-    return f"{local:%a %b} {local.day} {local.hour % 12 or 12}:{local:%M %p}"
 
 
 # --- Offerings ---
@@ -208,14 +204,14 @@ def _out_of_step(group: _Group) -> list[str]:
             tags = ", ".join(group.tag(cw) for cw in checked if cw.course.id in by_course)
             rows.append((first, title, f"- {title} is only in {tags}"))
         elif len({_minute(d) for d in by_course.values()}) > 1:
-            each = "; ".join(f"{group.tag(cw)} {when(d) if (d := by_course[cw.course.id]) else 'no due date'}" for cw in checked)
+            each = "; ".join(f"{group.tag(cw)} {day_time(d) if (d := by_course[cw.course.id]) else 'no due date'}" for cw in checked)
             rows.append((first, title, f"- {title} due dates differ: {each}"))
     return [line for *_key, line in sorted(rows)]
 
 
 def _span(start: datetime) -> str:
     first, last = start.astimezone(EASTERN), (start + timedelta(days=6)).astimezone(EASTERN)
-    return f"{first:%a %b} {first.day} to {last:%a %b} {last.day}"
+    return f"{day(first)} to {day(last)}"
 
 
 def gaps(group_weeks: Sequence[CourseWeek], week: WeekAhead) -> list[tuple[str, datetime, list[CourseWeek]]]:
@@ -243,12 +239,11 @@ def _needs_a_fix(group: _Group, week: WeekAhead) -> list[str]:
     def hidden_this_week(w: Work) -> bool:
         return bool(w.hidden) and w.due is not None and week.start <= w.due < week.end
 
-    lines += [f"- {title} (due {when(due)}) is hidden from students: {v}"
+    lines += [f"- {title} (due {day_time(due)}) is hidden from students: {v}"
               for due, title, v in _by_title(group, hidden_this_week, lambda w: w.hidden) if due]
     lines += _out_of_step(group)
     lines += [f"- No announcement posts {name}, {_span(start)}{group.who(quiet)}" for name, start, quiet in gaps(group.weeks, week)]
     return lines
-
 
 
 def _due_this_week(group: _Group, week: WeekAhead) -> list[str]:
@@ -257,7 +252,7 @@ def _due_this_week(group: _Group, week: WeekAhead) -> list[str]:
 
     def value(w: Work) -> str:
         assert w.due is not None
-        return when(w.due) + (", passed" if w.due < week.now else "")
+        return day_time(w.due) + (", passed" if w.due < week.now else "")
 
     return [f"- {title}: {v}" for _due, title, v in _by_title(group, in_week, value)]
 
@@ -273,7 +268,7 @@ def _backlog(group: _Group, week: WeekAhead) -> list[str]:
     lines = []
     for due, title, v in _by_title(group, waiting, counts, counts=True):
         assert due is not None
-        lines.append(f"- {title}, due {when(due)} ({(week.now - due).days} days ago): {v}")
+        lines.append(f"- {title}, due {day_time(due)} ({(week.now - due).days} days ago): {v}")
     return lines
 
 
@@ -283,7 +278,7 @@ def _announcements(group: _Group, week: WeekAhead) -> list[str]:
     for cw in group.weeks:
         for a in cw.announcements:
             if week.start <= a.when < week.end:
-                found.setdefault(a.title, {})[cw.course.id] = when(a.when) + (", posted" if a.when <= week.now else "")
+                found.setdefault(a.title, {})[cw.course.id] = day_time(a.when) + (", posted" if a.when <= week.now else "")
                 first[a.title] = min(first.get(a.title, a.when), a.when)
     return [f"- {t}: {group.merged(found[t])}" for t in sorted(found, key=lambda t: (first[t], t))]
 
@@ -297,7 +292,7 @@ def _peer_reviews(group: _Group, week: WeekAhead) -> list[str]:
         assert w.peer_reviews is not None
         return f"{w.peer_reviews[0]} of {w.peer_reviews[1]} not done"
 
-    return [f"- {title}, due {when(due)}: {v}" for due, title, v in _by_title(group, owed, value, counts=True) if due]
+    return [f"- {title}, due {day_time(due)}: {v}" for due, title, v in _by_title(group, owed, value, counts=True) if due]
 
 
 MISSING_FLAG = 2  # missing this many this term gets a student named
@@ -307,7 +302,7 @@ def _missing(group: _Group, week: WeekAhead) -> list[str]:
     def last_week(w: Work) -> bool:
         return bool(w.missing) and w.due is not None and week.start - WEEK <= w.due < week.start
 
-    lines = [f"- {title}, due {when(due)}: {v}"
+    lines = [f"- {title}, due {day_time(due)}: {v}"
              for due, title, v in _by_title(group, last_week, lambda w: f"{len(w.missing)} missing", counts=True) if due]
     named: dict[int, str] = {}
     for cw in group.checked:
@@ -338,12 +333,8 @@ def _still_open(group: _Group, week: WeekAhead) -> list[str]:
     for u in sorted((u for u in week.unread if group.holds(u.course)), key=lambda u: u.last):
         prefix = group.prefix(u.course)
         lead = f"{prefix}unread" if prefix else "Unread"
-        lines += [f"- {lead} message from {u.who}, {when(u.last)}: {u.subject}", f"  {u.url}"]
+        lines += [f"- {lead} message from {u.who}, {day_time(u.last)}: {u.subject}", f"  {u.url}"]
     return lines
-
-
-def _day(day: date) -> str:
-    return f"{day:%a %b} {day.day}"
 
 
 def _todos(group: _Group, week: WeekAhead) -> list[str]:
@@ -357,9 +348,9 @@ def _todos(group: _Group, week: WeekAhead) -> list[str]:
             if not done:
                 rows.append((2, date.max, f"- No date: {text}"))
         elif first <= t.day < last:
-            rows.append((0, t.day, f"- {_day(t.day)}: {text}"))
+            rows.append((0, t.day, f"- {day(t.day)}: {text}"))
         elif t.day < first and not done:
-            rows.append((1, t.day, f"- Overdue, {_day(t.day)}: {text}"))
+            rows.append((1, t.day, f"- Overdue, {day(t.day)}: {text}"))
     return [line for *_key, line in sorted(rows)]
 
 
@@ -400,7 +391,7 @@ def render_markdown(week: WeekAhead) -> str:
     first = week.start.astimezone(EASTERN)
     labels = course_labels(week.courses)
     names = ", ".join(labels[c.id] for c in week.courses) or "none"
-    out = [f"# Week ahead, {first:%a %b} {first.day} to {last_day:%a %b} {last_day.day}, {last_day.year}", "",
+    out = [f"# Week ahead, {day(first)} to {day(last_day)}, {last_day.year}", "",
            f"Run {stamp(week.now)}. Courses: {names}.", ""]
     for heading, groups in week.sections:
         out += [f"## {heading}", ""]
@@ -412,19 +403,16 @@ def render_markdown(week: WeekAhead) -> str:
 
 
 def report_name(start: datetime, partial: bool) -> str:
-    monday = start.astimezone(EASTERN).date().isoformat()
-    return f"{monday}-partial.md" if partial else f"{monday}.md"
+    return report_file(start.astimezone(EASTERN).date().isoformat(), partial)
 
 
-def render_json(week: WeekAhead, report: str | None, local: Path | None, partial: bool) -> str:
+def render_json(week: WeekAhead, saved: SavedReport | None, partial: bool) -> str:
     gap_list = [
         {"course": course.qualified_name, "week": name, "week_start": start.astimezone(EASTERN).date().isoformat()}
         for course, name, start in week.gaps
     ]
     return json.dumps({
-        "report": report,
-        "local": str(local) if local else None,
-        "partial": partial,
+        **report_fields(saved, partial),
         "week_start": week.start.astimezone(EASTERN).date().isoformat(),
         "week_end": (week.end - timedelta(days=1)).astimezone(EASTERN).date().isoformat(),
         "now": week.now.isoformat(),

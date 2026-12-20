@@ -1,6 +1,7 @@
 import json
 from datetime import date, datetime, timezone
 
+from canvas_connector.course_desk import SavedReport
 from canvas_connector.courses import EASTERN, Course
 from canvas_connector.digest_sources import Item
 from canvas_connector.roster import Student
@@ -233,7 +234,7 @@ def test_the_header_names_the_week_and_the_courses() -> None:
 
 def test_json_carries_the_sections_gaps_and_report() -> None:
     week = build_week([CourseWeek(C1, [HW, LATER], [POSTED[0]])], [], [], START, NOW)
-    data = json.loads(render_json(week, "course-desk/week/2027-01-11.md", None, partial=True))
+    data = json.loads(render_json(week, SavedReport("course-desk/week/2027-01-11.md", None), partial=True))
     assert data["report"] == "course-desk/week/2027-01-11.md" and data["partial"] is True and data["local"] is None
     assert data["week_start"] == "2027-01-11" and data["courses"] == ["bana4080-001-full"]
     assert data["gaps"] == [{"course": "bana4080-001-full", "week": "next week", "week_start": "2027-01-18"}]

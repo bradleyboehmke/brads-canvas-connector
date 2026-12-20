@@ -12,12 +12,15 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Any
 
+from canvas_connector.course_desk import SavedReport, report_fields, report_file
 from canvas_connector.courses import EASTERN, Course, offering_key
-from canvas_connector.digest import course_labels, stamp
+from canvas_connector.digest import course_labels
+from canvas_connector.eastern import day, day_time, stamp
 from canvas_connector.roster import Student
+from canvas_connector.wording import plural
 
 POINT = "point"
 ZERO_WITH_COMMENT = "zero_with_comment"
@@ -26,10 +29,12 @@ FIX_ACCEPTED = "fix_accepted"
 FIX_LATE = "fix_late"
 FIX_BAD = "fix_bad"
 AWAITING_FIX = "awaiting_fix"
+WINDOW_CLOSED = "window_closed"  # no reply by the end of the Fix window: the zero stands
 HELD_PART_B = "held_part_b"
 HELD_IDENTICAL = "held_identical"
 FIX_THANKS = "Got it, thanks!\nBrad"
 FIX_WINDOW = timedelta(days=7)
+CLOSED_SHOWN = timedelta(days=7)  # how long a closed window stays in the report
 EMPTY = "is empty"  # a notebook with no cells
 NO_CODE = "has no code cells"  # a notebook with only markdown or raw cells
 
@@ -88,6 +93,7 @@ class QuizRun:
     title: str
     questions: list[UploadQuestion]
     takers: list[Taker]
+    section_due: datetime | None = None  # the latest per-section due date, when the quiz has no main one
 
 
 @dataclass(frozen=True)
@@ -245,7 +251,7 @@ def _settle(
     q: QuizRun, t: Taker, question: UploadQuestion, me: int, now: datetime, used: set[tuple[int, int]]
 ) -> Outcome | None:
     answer = t.answers.get(question.id, Answer((), None))
-    asked = next((c for c in t.comments if c.author_id == me and _asks_for_fix(c.text, q, question)), None)
+    asked = next((c for c in t.comments if c.author_id == me and _asks_for_fix(c.text, question)), None)
     if asked is not None and answer.score in (None, 0):
         return _fix(q, t, question, asked, answer, now, used)
     if answer.score is not None:
@@ -263,9 +269,11 @@ def _settle(
     return Outcome(ZERO_WITH_COMMENT, q, t, question, 0, comment, f"{answer.files[0].name} {problem.split(',')[0]}")
 
 
-def _asks_for_fix(text: str, q: QuizRun, question: UploadQuestion) -> bool:
-    """Whether a comment is this routine's wrong-file comment for the question."""
-    return f"For question {question.number} on the {q.title}," in text and "Reply to this comment with" in text
+def _asks_for_fix(text: str, question: UploadQuestion) -> bool:
+    """Whether a comment is this routine's wrong-file comment for the question.
+    The comment sits on this quiz's own submission, so the quiz's title isn't
+    matched: renaming the quiz after commenting doesn't lose it."""
+    return re.search(rf"For question {question.number} on the [^\n]*,", text) is not None and "Reply to this comment with" in text
 
 
 def _fix(
@@ -275,7 +283,7 @@ def _fix(
     """A wrong-file question after its comment: what the student's replies with
     files add up to. Each notebook in a reply fixes one question, in question order."""
     deadline = reply_by(asked.when)
-    zero = 0.0 if answer.score is None else None  # the zero, if it never reached Canvas
+    missing_zero = 0.0 if answer.score is None else None  # the zero to write, if it never reached Canvas
     replies = [(n, c) for n, c in enumerate(t.comments) if c.author_id == t.student.id and c.when > asked.when and c.files]
     good = [((n, m), c, f) for n, c in replies for m, f in enumerate(c.files)
             if wrong_file(f) is None and (n, m) not in used]
@@ -284,29 +292,23 @@ def _fix(
         at, c, f = on_time[0]
         used.add(at)
         if (unfinished := unfinished_part_b(f)) is not None:
-            return Outcome(HELD_PART_B, q, t, question, zero, detail=f"fix {f.name}, sent {short(c.when)}: {unfinished}")
-        return Outcome(FIX_ACCEPTED, q, t, question, question.points, FIX_THANKS, f"{f.name}, sent {short(c.when)}")
+            return Outcome(HELD_PART_B, q, t, question, missing_zero, detail=f"fix {f.name}, sent {day_time(c.when)}: {unfinished}")
+        return Outcome(FIX_ACCEPTED, q, t, question, question.points, FIX_THANKS, f"{f.name}, sent {day_time(c.when)}")
     if good:
         _at, c, f = good[0]
-        return Outcome(FIX_LATE, q, t, question, zero, detail=f"{f.name}, sent {short(c.when)}; reply-by was {day(deadline)}")
+        return Outcome(FIX_LATE, q, t, question, missing_zero, detail=f"{f.name}, sent {day_time(c.when)}; reply-by was {day(deadline)}")
     wrong = [c for _n, c in replies if all(wrong_file(f) is not None for f in c.files)]
     if wrong:
         last = wrong[-1]
         names = ", ".join(f.name for f in last.files)
-        return Outcome(FIX_BAD, q, t, question, zero, detail=f"{names}, sent {short(last.when)}: still not a notebook")
+        return Outcome(FIX_BAD, q, t, question, missing_zero, detail=f"{names}, sent {day_time(last.when)}: still not a notebook")
     if now <= deadline:
-        return Outcome(AWAITING_FIX, q, t, question, zero, detail=f"reply by {day(deadline)}")
-    return None if zero is None else Outcome(ZERO_WITH_COMMENT, q, t, question, 0, detail="commented earlier")
-
-
-def short(moment: datetime) -> str:
-    local = moment.astimezone(EASTERN)
-    return f"{local:%a %b} {local.day} {local.hour % 12 or 12}:{local:%M %p}"
-
-
-def day(moment: datetime) -> str:
-    local = moment.astimezone(EASTERN)
-    return f"{local:%a %b} {local.day}"
+        return Outcome(AWAITING_FIX, q, t, question, missing_zero, detail=f"reply by {day(deadline)}")
+    if missing_zero is not None:
+        return Outcome(ZERO_WITH_COMMENT, q, t, question, 0, detail="commented earlier")
+    if now <= deadline + CLOSED_SHOWN:
+        return Outcome(WINDOW_CLOSED, q, t, question, detail=f"no reply by {day(deadline)}; the zero stands")
+    return None
 
 
 # --- wrong files ---
@@ -379,6 +381,7 @@ LABELS = {  # each outcome's line in the report, in report order; True: one line
     FIX_LATE: ("Fix sent after the window", True),
     FIX_BAD: ("Fix still the wrong file", True),
     AWAITING_FIX: ("Waiting for a fix", True),
+    WINDOW_CLOSED: ("Fix window closed, no reply", True),
 }
 
 
@@ -414,7 +417,9 @@ def render_markdown(check: UploadCheck, applied: bool) -> str:
         out += ["No upload questions to score.", ""]
     for found in groups.values():
         course = found[0].quiz.course
-        out += [f"## {course.offering or course.short_name}: {found[0].quiz.title}", ""]
+        dates = [o.quiz.section_due for o in found if o.quiz.section_due is not None]
+        due = f" (section due dates, the latest {day(max(dates))})" if dates else ""
+        out += [f"## {course.offering or course.short_name}: {found[0].quiz.title}{due}", ""]
         for number in dict.fromkeys(o.question.number for o in found):
             out += _question_lines([o for o in found if o.question.number == number], number)
     commented = [o for o in check.outcomes if o.comment]
@@ -430,17 +435,13 @@ def render_markdown(check: UploadCheck, applied: bool) -> str:
 
 
 def report_name(now: datetime, partial: bool) -> str:
-    local = now.astimezone(EASTERN)
-    name = f"{local:%Y-%m-%d-%H%M}"
-    return f"{name}-partial.md" if partial else f"{name}.md"
+    return report_file(f"{now.astimezone(EASTERN):%Y-%m-%d-%H%M}", partial)
 
 
-def render_json(check: UploadCheck, applied: bool, report: str | None, local: Path | None, partial: bool) -> str:
+def render_json(check: UploadCheck, applied: bool, saved: SavedReport | None, partial: bool) -> str:
     labels = course_labels(check.courses)
     return json.dumps({
-        "report": report,
-        "local": str(local) if local else None,
-        "partial": partial,
+        **report_fields(saved, partial),
         "applied": applied,
         "now": check.now.isoformat(),
         "courses": [labels[c.id] for c in check.courses],
@@ -453,3 +454,33 @@ def render_json(check: UploadCheck, applied: bool, report: str | None, local: Pa
         "not_checked": [{"course": labels[c.id], "error": error} for c, error in check.failed],
         "markdown": render_markdown(check, applied),
     }, indent=2)
+
+
+# --- the change log ---
+
+
+def change_log_lines(check: UploadCheck, course: Course) -> list[str]:
+    """One change-log line per quiz in the Course that an applied run changed,
+    counting only what reached Canvas, e.g. ``- Week 2 Homework Quiz (quiz 6122825):
+    3 points, 1 zero for a wrong file (commented)``."""
+    lines = []
+    for run in (r for r in check.quizzes if r.course.id == course.id):
+        done = [o for o in check.outcomes if o.quiz is run and (o.score is not None or o.comment)
+                and not any(o is u for u in check.unwritten)]
+        if not done:
+            continue
+        points = sum(1 for o in done if o.kind != FIX_ACCEPTED and o.score)
+        wrong = [o for o in done if o.score == 0 and o.kind != ZERO_NO_FILE]
+        commented = sum(1 for o in wrong if o.comment and not any(o is u for u in check.uncommented))
+        parts = [plural(points, "point")] if points else []
+        if wrong:
+            said = "commented" if commented == len(wrong) else f"{commented} commented"
+            parts.append(f"{plural(len(wrong), 'zero')} for a wrong file ({said})")
+        no_file = sum(1 for o in done if o.kind == ZERO_NO_FILE)
+        if no_file:
+            parts.append(f"{plural(no_file, 'zero')} for no file")
+        fixed = sum(1 for o in done if o.kind == FIX_ACCEPTED)
+        if fixed:
+            parts.append(f"{plural(fixed, 'fix', 'fixes')} accepted (point given, thanked)")
+        lines.append(f"- {run.title} (quiz {run.quiz_id}): {', '.join(parts)}")
+    return lines

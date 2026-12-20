@@ -24,6 +24,22 @@ class SavedReport:
     local: Path | None  # the copy under CANVAS_DATA_DIR, when that folder is set
 
 
+def report_fields(saved: SavedReport | None, partial: bool) -> dict[str, Any]:
+    """The JSON fields every Course Desk report carries: where it was saved and
+    whether the run was partial."""
+    return {
+        "report": saved.canvas_path if saved else None,
+        "local": str(saved.local) if saved and saved.local else None,
+        "partial": partial,
+    }
+
+
+def report_file(stem: str, partial: bool) -> str:
+    """A report's file name: ``2027-01-13.md``, or ``2027-01-13-partial.md``
+    for a run narrowed by --since, --course, --quiz, --week or --term."""
+    return f"{stem}-partial.md" if partial else f"{stem}.md"
+
+
 def folder_id(client: CanvasClient, path: str) -> int | None:
     """The id of a folder in Brad's files, by path ("course-desk/week"), or None."""
     try:

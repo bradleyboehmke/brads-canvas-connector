@@ -1,9 +1,9 @@
 """The guard the live tests run behind: the Course they write to must be a
 Sandbox, and it must have no students in any enrollment state."""
 
-from canvas_connector.cli import plural
 from canvas_connector.client import CanvasClient
 from canvas_connector.courses import Course, CourseCatalog
+from canvas_connector.wording import plural
 
 ENROLLMENT_STATES = ["active", "invited", "creation_pending", "inactive", "completed", "rejected", "deleted"]
 

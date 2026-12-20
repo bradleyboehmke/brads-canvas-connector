@@ -1,6 +1,8 @@
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 
+from canvas_connector.course_desk import SavedReport
 from canvas_connector.courses import EASTERN, Course
 from canvas_connector.roster import Student
 from canvas_connector.upload_check import (
@@ -173,9 +175,14 @@ def test_a_later_good_reply_wins_over_an_earlier_bad_one() -> None:
     assert after_comment(bad, reply(et(1, 28, 9), GOOD))[0][0] == "fix_accepted"
 
 
-def test_no_reply_yet_inside_the_window_is_awaiting_and_nothing_after_it() -> None:
+def test_no_reply_yet_inside_the_window_is_awaiting() -> None:
     assert after_comment(reply(et(1, 27, 9)), now=et(2, 1, 9)) == [("awaiting_fix", None, "")]
-    assert after_comment(now=et(2, 3, 9)) == []
+
+
+def test_a_window_that_closed_with_no_reply_is_listed_for_a_week_then_dropped() -> None:
+    assert after_comment(now=et(2, 3, 9)) == [("window_closed", None, "")]
+    assert after_comment(now=et(2, 9, 23)) == [("window_closed", None, "")]
+    assert after_comment(now=et(2, 10, 9)) == []
 
 
 def test_files_on_someone_elses_comments_are_not_a_fix() -> None:
@@ -303,7 +310,7 @@ def test_a_run_with_nothing_open_says_so() -> None:
 
 def test_the_json_has_every_outcome() -> None:
     check = plan_check([quiz(taker(ALAN, (UploadedFile("lab2.html", b"<html></html>"),)))], ME, NOW)
-    data = json.loads(render_json(check, applied=False, report="course-desk/upload-check/x.md", local=None, partial=True))
+    data = json.loads(render_json(check, applied=False, saved=SavedReport("course-desk/upload-check/x.md", None), partial=True))
     assert data["applied"] is False and data["partial"] is True and data["report"] == "course-desk/upload-check/x.md"
     assert data["outcomes"] == [{
         "course": "bana4080-001", "quiz": "Week 2 Homework Quiz", "assignment_id": 24432710, "question": 12,
@@ -365,3 +372,15 @@ def test_a_skipped_challenge_that_isnt_homework_still_earns_the_point() -> None:
         md("### Challenge 2: Store performance check"), code("# Your code here"),
     )
     assert outcomes(quiz(taker(ADA, (UploadedFile("lab2.ipynb", marked),)))) == [("point", "Ada Lovelace", 1.0)]
+
+
+def test_renaming_the_quiz_after_the_comment_still_finds_the_fix() -> None:
+    ada = taker(ADA, (UploadedFile("lab2.html", b"<html></html>"),), score=0, comments=(ASKED, reply(et(1, 28, 9), GOOD)))
+    renamed = replace(quiz(ada), title="Week 2 Homework")
+    assert [o.kind for o in plan_check([renamed], ME, et(2, 1, 9)).outcomes] == ["fix_accepted"]
+
+
+def test_a_comment_for_question_1_is_not_one_for_question_12() -> None:
+    asked_1 = Reply(ME, COMMENTED, ASKED.text.replace("For question 12 ", "For question 1 "))
+    ada = taker(ADA, (UploadedFile("lab2.html", b"<html></html>"),), score=0, comments=(asked_1,))
+    assert outcomes(quiz(ada), now=et(2, 1, 9)) == []

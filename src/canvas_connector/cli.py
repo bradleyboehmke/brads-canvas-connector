@@ -1349,7 +1349,7 @@ def upload_check(
     """The Upload check: score each due homework quiz's notebook upload
     questions. A notebook with a code cell earns the points; a wrong file gets a zero
     and a comment asking for the .ipynb within the 7-day Fix window; no file
-    gets a zero. A notebook with an unfinished Part B, or identical to another
+    gets a zero. A notebook whose Part B homework questions aren't filled in, or identical to another
     student's, is held for you.
     Questions that already have a score are never changed. Previews by
     default; --apply writes. The report goes to course-desk/upload-check/."""

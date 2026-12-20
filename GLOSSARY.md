@@ -85,7 +85,7 @@ Reading every student's uploaded notebook, without running it, for the assignmen
 _Avoid_: Notebook grading, notebook audit
 
 **Upload check**:
-The routine run after a homework due date that scores each quiz's notebook upload question: full points for a file that opens as a Jupyter notebook with at least one code cell, zero for a wrong file (a markdown-only notebook included) or no file. A wrong file gets a comment asking for the notebook, and the student has 7 days to reply with it attached. A notebook whose Part B challenges aren't all filled in (a cell still holding a `____` blank or only comments), or one identical to another student's, is held for Brad. Unlike the Notebook check, it never judges whether the code is right.
+The routine run after a homework due date that scores each quiz's notebook upload question: full points for a file that opens as a Jupyter notebook with at least one code cell, zero for a wrong file (a markdown-only notebook included) or no file. A wrong file gets a comment asking for the notebook, and the student has 7 days to reply with it attached. A notebook whose Part B homework questions (the challenges marked 📝) aren't all filled in (a cell still holding a `____` blank or only comments), or one identical to another student's, is held for Brad. Unlike the Notebook check, it never judges whether the code is right.
 _Avoid_: Notebook check (the deep review), notebook grading, file check
 
 **Fix window**:

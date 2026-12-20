@@ -5,7 +5,7 @@ disable-model-invocation: true
 argument-hint: "[--course NAME] [--quiz QUIZ] [--term TERM]"
 ---
 
-Score the notebook upload questions on the homework quizzes that are past due. The vocabulary (Upload check, Fix window, Offering, Notebook check, Student data) is in the repo's `GLOSSARY.md`. The Upload check only checks that a notebook's Part B cells are filled in; whether the code is right is the Notebook check (`/check-notebooks`).
+Score the notebook upload questions on the homework quizzes that are past due. The vocabulary (Upload check, Fix window, Offering, Notebook check, Student data) is in the repo's `GLOSSARY.md`. The Upload check only checks that a notebook's Part B homework questions (the 📝 challenges) are filled in; whether the code is right is the Notebook check (`/check-notebooks`).
 
 ## Ground rules
 

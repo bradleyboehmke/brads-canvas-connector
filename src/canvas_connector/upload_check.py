@@ -204,37 +204,40 @@ _PART_B = re.compile(r"^##\s*Part\s+B\b", re.IGNORECASE)
 _SECTION = re.compile(r"^#{1,2}\s")  # a level-1 or level-2 heading ends Part B
 _CHALLENGE = re.compile(r"^###\s+(.+?)\s*$")
 _BLANK = re.compile(r"_{3,}")
+HOMEWORK_MARKER = "📝 Homework question"  # how a lab marks a Part B challenge that's graded
 
 
 def unfinished_part_b(file: UploadedFile) -> str | None:
-    """Why the notebook's Part B isn't finished, or None when every Part B code
-    cell has code with no ____ blanks left. Part B runs from its "## Part B"
-    heading to the next level-1 or level-2 heading; Part A and the Extension
-    aren't checked."""
-    inside, found, where, n = False, False, "", 0
-    open_: list[str] = []
+    """Why the notebook's Part B isn't finished, or None when it is. Part B
+    runs from its "## Part B" heading to the next level-1 or level-2 heading.
+    When it marks challenges as homework questions ("📝 Homework question"),
+    only their code cells are checked; otherwise every Part B code cell is.
+    A cell is unfinished when it still has a ____ blank or holds only comments."""
+    inside, found, challenge, n = False, False, "", 0
+    marked: set[str] = set()
+    cells: list[tuple[str, bool]] = []  # (challenge, unfinished) for each Part B code cell
     for kind, source in _cells(file):
         lines = source.splitlines()
         if kind == "markdown":
-            if any(_PART_B.match(line) for line in lines):
-                inside, found = True, True
-                continue
-            if inside and any(_SECTION.match(line) for line in lines):
-                inside = False
             for line in lines:
-                if inside and (challenge := _CHALLENGE.match(line)):
-                    where = challenge.group(1)
+                if _PART_B.match(line):
+                    inside, found = True, True
+                elif inside and _SECTION.match(line):
+                    inside = False
+                elif inside and (heading := _CHALLENGE.match(line)):
+                    challenge = heading.group(1)
+            if inside and HOMEWORK_MARKER in source:
+                marked.add(challenge)
             continue
         if not inside or kind != "code":
             continue
         n += 1
         written = [line for line in lines if line.strip() and not line.strip().startswith("#")]
-        if not written or _BLANK.search(source):
-            label = where or f"cell {n}"
-            if label not in open_:
-                open_.append(label)
+        cells.append((challenge or f"cell {n}", not written or _BLANK.search(source) is not None))
     if not found:
         return "no Part B section found"
+    checked = [(c, unfinished) for c, unfinished in cells if not marked or c in marked]
+    open_ = list(dict.fromkeys(c for c, unfinished in checked if unfinished))
     return f"Part B unfinished: {', '.join(open_)}" if open_ else None
 
 

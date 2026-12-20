@@ -342,3 +342,26 @@ def test_a_notebook_with_only_markdown_cells_has_no_code_and_scores_zero() -> No
     assert found.comment.split("\n\n")[1] == (
         "For question 12 on the Week 2 Homework Quiz, the notebook you uploaded (lab2.ipynb) has no code cells, "
         "so that question is a zero for now.")
+
+
+HOMEWORK = "> **📝 Homework question.** You'll be asked: what is the total revenue?"
+
+
+def test_only_the_homework_question_challenges_must_be_finished_when_the_lab_marks_them() -> None:
+    marked = cells_notebook(
+        md(PART_B),
+        md(f"### Challenge 1: Ticket revenue\n\n{HOMEWORK}"), code("total_revenue = 56 * 10.50"),
+        md("### Challenge 2: Pizza"), md(HOMEWORK), code("# Your code here"),
+        md("### Challenge 3: Store performance check"), code("# Your code here"),  # not a homework question
+        md("## Extension (optional)"),
+    )
+    found = one(quiz(taker(ADA, (UploadedFile("lab2.ipynb", marked),))))
+    assert (found.kind, found.detail) == ("held_part_b", "lab2.ipynb: Part B unfinished: Challenge 2: Pizza")
+
+
+def test_a_skipped_challenge_that_isnt_homework_still_earns_the_point() -> None:
+    marked = cells_notebook(
+        md(PART_B), md(f"### Challenge 1: Ticket revenue\n\n{HOMEWORK}"), code("total_revenue = 56 * 10.50"),
+        md("### Challenge 2: Store performance check"), code("# Your code here"),
+    )
+    assert outcomes(quiz(taker(ADA, (UploadedFile("lab2.ipynb", marked),)))) == [("point", "Ada Lovelace", 1.0)]

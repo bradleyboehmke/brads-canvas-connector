@@ -10,7 +10,7 @@ the client sends is recorded so tests can check what was asked of Canvas.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +62,10 @@ class FakeCanvas:
             transport=httpx.MockTransport(self.handler),
             sleep=sleep,
         )
+
+    def client_from_env(self, environ: Mapping[str, str]) -> CanvasClient:
+        """A client built from environment settings, as the CLI builds one."""
+        return CanvasClient.from_env(environ, transport=httpx.MockTransport(self.handler))
 
     def paths(self) -> list[str]:
         return [r.url.path.removeprefix("/api/v1") for r in self.requests]

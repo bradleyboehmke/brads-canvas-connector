@@ -58,3 +58,43 @@ def test_other_errors_report_the_status_and_canvas_message() -> None:
     fake = FakeCanvas()
     with pytest.raises(CanvasError, match="404.*does not exist"):
         fake.client().get("/courses/999")
+
+
+def proxy_client(fake: FakeCanvas, **env: str) -> CanvasClient:
+    """A client built from a cloud environment where Anthropic's proxy adds the token."""
+    environ = {"CANVAS_AUTH": "proxy", "CANVAS_BASE_URL": "https://canvas.example.edu", **env}
+    return fake.client_from_env(environ)
+
+
+def test_proxy_mode_needs_no_token_and_sends_no_authorization_header() -> None:
+    fake = FakeCanvas({"/users/self": {"id": 1}})
+    assert proxy_client(fake).get("/users/self") == {"id": 1}
+    assert "Authorization" not in fake.requests[0].headers
+
+
+def test_rejected_sign_in_in_proxy_mode_names_the_network_secret() -> None:
+    fake = FakeCanvas()
+    fake.queued.append(httpx.Response(401, json={"errors": [{"message": "Invalid access token."}]}))
+    with pytest.raises(CanvasAuthError, match="network secret") as error:
+        proxy_client(fake).get("/users/self")
+    assert "CANVAS_API_TOKEN" not in str(error.value)
+
+
+def test_unknown_canvas_auth_value_is_refused_by_name() -> None:
+    with pytest.raises(ConfigError, match="CANVAS_AUTH.*proxi.*proxy"):
+        CanvasClient.from_env(
+            {"CANVAS_AUTH": "proxi", "CANVAS_API_TOKEN": "abc", "CANVAS_BASE_URL": "https://canvas.example.edu"}
+        )
+
+
+def test_proxy_mode_still_needs_the_base_url() -> None:
+    with pytest.raises(ConfigError, match="CANVAS_BASE_URL"):
+        CanvasClient.from_env({"CANVAS_AUTH": "proxy"})
+
+
+def test_proxy_mode_can_save_a_file_to_canvas() -> None:
+    fake = FakeCanvas({"POST /users/self/files": {"upload_url": "https://uploads.example.com/files/abc", "upload_params": {}}})
+    fake.routes["POST /files/abc"] = {"id": 7, "display_name": "report.md"}
+    saved_file = proxy_client(fake).send_file("/users/self/files", "report.md", b"# Report", "text/markdown", folder_id=3)
+    assert saved_file["id"] == 7
+    assert all("Authorization" not in r.headers for r in fake.requests)

@@ -23,6 +23,19 @@ Turn the Week ahead into a short plan Brad can work from on Monday. The vocabula
 
 4. **Draft announcements for gaps.** For each entry in `gaps`, draft a weekly overview for that Course and week in Brad's voice (the brads-voice skill), titled like "Week 3: Decision trees", using what's due that week from the report. When both sections of an Offering have the same gap, write one draft for both. Write `[Brad: ...]` for anything only he knows, such as the week's topic, if the report doesn't show it. Done when every gap has a draft.
 
-5. **Write the triage** as the report's file name with `-triage` before `.md` (e.g. `2027-01-11-triage.md`): top priorities, then "Brad", then "The TA can take it", then the draft announcements. Write it beside `local` when there is one, otherwise in a scratch folder, and save it with `canvas desk save <file> --kind week`. Show Brad the top priorities and the Canvas path. Done when `canvas desk save` has printed the path.
+5. **Write the triage** as the report's file name with `-triage` before `.md` (e.g. `2027-01-11-triage.md`): top priorities, then "Brad", then "The TA can take it", then the draft announcements, then a **Follow-ups** list of ready-made requests, one per line (such as "post the Week 3 draft to bana4080-001 and bana4080-002" or `canvas todo done 6812`). Write it beside `local` when there is one, otherwise in a scratch folder, and save it with `canvas desk save <file> --kind week`. Show Brad the top priorities and the Canvas path. Done when `canvas desk save` has printed the path.
 
 6. **Stop.** The only writes are the report and the triage, in Brad's own files. To-dos are marked done only when Brad asks (`canvas todo done <id>`).
+
+## Scheduled run
+
+A Scheduled run is this Week ahead started by the cloud schedule rather than by Brad (`GLOSSARY.md`). Its cloud prompt is `/week Scheduled run`: the words "Scheduled run" mark it as one and are not arguments for `canvas week`.
+
+- **No one is there to answer.** Follow every step through to saving. Where a step would ask Brad, write the question at the top of the triage instead.
+- **Save and stop.** Save the report and the triage with `canvas desk save` (step 5), then stop. Never post an announcement, Release an item, move a date, mark a To-do done, push to the repo or open a branch.
+- **Always save something.** With nothing to flag, the triage says "Nothing to flag" so a missing report means the run didn't happen.
+- **On failure**, save a note named like `2027-01-11-0500-failed.md` (Eastern date and time) with `canvas desk save <file> --kind week`, saying which command failed and its error. When Canvas itself can't be reached or rejects the sign-in, the note can't be saved; the run history is the record.
+
+## Following up
+
+When Brad follows up on a Scheduled run, in its cloud session or locally ("post the Week 3 draft"), treat each write as a new request: check Canvas again for what changed since the saved report (an announcement already posted, an item now Released), tell him, show the `--dry-run` preview, and write only on his yes.

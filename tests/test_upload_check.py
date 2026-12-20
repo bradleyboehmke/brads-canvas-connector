@@ -2,6 +2,7 @@ import json
 from dataclasses import replace
 from datetime import datetime, timezone
 
+from canvas_connector.course_desk import SavedReport
 from canvas_connector.courses import EASTERN, Course
 from canvas_connector.roster import Student
 from canvas_connector.upload_check import (
@@ -309,7 +310,7 @@ def test_a_run_with_nothing_open_says_so() -> None:
 
 def test_the_json_has_every_outcome() -> None:
     check = plan_check([quiz(taker(ALAN, (UploadedFile("lab2.html", b"<html></html>"),)))], ME, NOW)
-    data = json.loads(render_json(check, applied=False, report="course-desk/upload-check/x.md", local=None, partial=True))
+    data = json.loads(render_json(check, applied=False, saved=SavedReport("course-desk/upload-check/x.md", None), partial=True))
     assert data["applied"] is False and data["partial"] is True and data["report"] == "course-desk/upload-check/x.md"
     assert data["outcomes"] == [{
         "course": "bana4080-001", "quiz": "Week 2 Homework Quiz", "assignment_id": 24432710, "question": 12,

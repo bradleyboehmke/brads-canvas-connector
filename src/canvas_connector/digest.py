@@ -8,10 +8,10 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
-from pathlib import Path
 from typing import Any
 
 from canvas_connector.client import CanvasClient
+from canvas_connector.course_desk import SavedReport, report_fields, report_file
 from canvas_connector.courses import EASTERN, Course
 from canvas_connector.digest_memory import CourseMemory, Memory
 from canvas_connector.digest_sources import (
@@ -23,6 +23,7 @@ from canvas_connector.digest_sources import (
     roster_items,
     staff_ids,
 )
+from canvas_connector.eastern import stamp
 from canvas_connector.roster import Student, list_students
 
 # (item kinds, heading, short-id prefix), in report order
@@ -121,16 +122,11 @@ def remember(memory: Memory, digest: Digest, now: datetime) -> Memory:
 
 
 def report_name(now: datetime, partial: bool) -> str:
-    day = _eastern_day(now).isoformat()
-    return f"{day}-partial.md" if partial else f"{day}.md"
+    return report_file(_eastern_day(now).isoformat(), partial)
 
 
 # --- Rendering ---
 
-
-def stamp(moment: datetime) -> str:
-    local = moment.astimezone(EASTERN)
-    return f"{local:%a %b} {local.day}, {local.year} {local.hour % 12 or 12}:{local:%M %p} ET"
 
 
 def _short(moment: datetime) -> str:
@@ -219,7 +215,7 @@ def render_markdown(digest: Digest) -> str:
     return "\n".join(out).rstrip() + "\n"
 
 
-def render_json(digest: Digest, report: str | None = None, partial: bool = False, local: Path | None = None) -> str:
+def render_json(digest: Digest, saved: SavedReport | None = None, partial: bool = False) -> str:
     items = [
         {
             "id": sid, "kind": i.kind, "course": i.course.qualified_name if i.course else None,
@@ -231,9 +227,7 @@ def render_json(digest: Digest, report: str | None = None, partial: bool = False
         for sid, i in numbered
     ]
     return json.dumps({
-        "report": report,
-        "local": str(local) if local else None,
-        "partial": partial,
+        **report_fields(saved, partial),
         "start": digest.start.isoformat(),
         "end": digest.end.isoformat(),
         "courses": [c.qualified_name for c in digest.courses],

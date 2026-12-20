@@ -17,6 +17,7 @@ from canvas_connector.assignments import Assignment, Criterion, find_assignment,
 from canvas_connector.client import CanvasClient, CanvasError, ConfigError
 from canvas_connector.content import PlannedPush, plan_push, plan_release, send_push, send_release
 from canvas_connector.courses import EASTERN, Course, CourseCatalog, term_of
+from canvas_connector.eastern import day as eastern_day
 from canvas_connector.gradebook import download_gradebook, plan_score_upload
 from canvas_connector.grading import (
     PlannedGrade,
@@ -40,6 +41,7 @@ from canvas_connector import digest_sources as dg_sources
 from canvas_connector import notebooks as nb
 from canvas_connector import todos as td
 from canvas_connector import upload_check as uc
+from canvas_connector import upload_check_apply as uc_apply
 from canvas_connector import upload_check_sources as uc_sources
 from canvas_connector import week as wk
 from canvas_connector import week_sources as wk_sources
@@ -56,6 +58,7 @@ from canvas_connector.quiz_grading import (
 )
 from canvas_connector.roster import find_student, list_groups, list_students
 from canvas_connector.submissions import assignment_folder, download_submissions, student_data_folder
+from canvas_connector.wording import plural
 
 # Errors the user can act on: shown as one clear line, never a traceback.
 USER_ERRORS: tuple[type[Exception], ...] = (ConfigError, CanvasError, LookupError, ValueError)
@@ -1260,7 +1263,7 @@ def digest(
     if not partial:
         dg_memory.save_memory(context.client, dg.remember(memory, found, now))
     if as_json:
-        click.echo(dg.render_json(found, saved.canvas_path, partial, saved.local))
+        click.echo(dg.render_json(found, saved, partial))
         return
     for kinds, heading, _prefix in dg.SECTIONS:
         click.echo(f"{heading}: {sum(1 for i in found.items if i.kind in kinds)}")
@@ -1326,7 +1329,7 @@ def week(context: CommandContext, course_names: tuple[str, ...], term: str | Non
                           wk_sources.unread_messages(context.client, me, now, courses), start, now)
     saved = desk_store.save_report(context.client, os.environ, "week", wk.report_name(start, partial), wk.render_markdown(built))
     if as_json:
-        click.echo(wk.render_json(built, saved.canvas_path, saved.local, partial))
+        click.echo(wk.render_json(built, saved, partial))
         return
     for heading, groups in built.sections:
         click.echo(f"{heading}: {sum(1 for _label, lines in groups for line in lines if line.startswith('- '))}")
@@ -1371,11 +1374,11 @@ def upload_check(
     name = uc.report_name(now, partial)
     logs: list[Path] = []
     if apply_changes:
-        uc_sources.apply_check(context.client, check)
-        logs = uc_sources.log_changes(os.environ, check, f"{desk_store.DESK_FOLDER}/upload-check/{name}")
+        uc_apply.apply_check(context.client, check)
+        logs = uc_apply.log_changes(os.environ, check, f"{desk_store.DESK_FOLDER}/upload-check/{name}")
     saved = desk_store.save_report(context.client, os.environ, "upload-check", name, uc.render_markdown(check, apply_changes))
     if as_json:
-        click.echo(uc.render_json(check, apply_changes, saved.canvas_path, saved.local, partial))
+        click.echo(uc.render_json(check, apply_changes, saved, partial))
         return
     for kind, (title, _each) in uc.LABELS.items():
         count = sum(1 for o in check.outcomes if o.kind == kind)
@@ -1427,7 +1430,7 @@ def todo_groups(context: CommandContext) -> list[list[td.Todo]]:
 
 def describe_todo(notes: list[td.Todo]) -> str:
     first = notes[0]
-    day = f"{first.day:%a %b} {first.day.day}" if first.day else "no date"
+    day = eastern_day(first.day) if first.day else "no date"
     courses = ", ".join(n.course.short_name for n in notes if n.course)
     return f"[id {first.id}] {day}  {first.title}{f' ({courses})' if courses else ''}"
 
@@ -1532,9 +1535,6 @@ def question_range(text: str | None) -> range | None:
         raise click.BadParameter(f"{text!r} is not a range like 1-36.", param_hint="--questions")
     return range(start, end + 1)
 
-
-def plural(count: int, noun: str) -> str:
-    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
 def yes_no(flag: bool) -> str:

@@ -12,12 +12,15 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Any
 
+from canvas_connector.course_desk import SavedReport, report_fields, report_file
 from canvas_connector.courses import EASTERN, Course, offering_key
-from canvas_connector.digest import course_labels, stamp
+from canvas_connector.digest import course_labels
+from canvas_connector.eastern import day, day_time, stamp
 from canvas_connector.roster import Student
+from canvas_connector.wording import plural
 
 POINT = "point"
 ZERO_WITH_COMMENT = "zero_with_comment"
@@ -280,7 +283,7 @@ def _fix(
     """A wrong-file question after its comment: what the student's replies with
     files add up to. Each notebook in a reply fixes one question, in question order."""
     deadline = reply_by(asked.when)
-    zero = 0.0 if answer.score is None else None  # the zero, if it never reached Canvas
+    missing_zero = 0.0 if answer.score is None else None  # the zero to write, if it never reached Canvas
     replies = [(n, c) for n, c in enumerate(t.comments) if c.author_id == t.student.id and c.when > asked.when and c.files]
     good = [((n, m), c, f) for n, c in replies for m, f in enumerate(c.files)
             if wrong_file(f) is None and (n, m) not in used]
@@ -289,33 +292,25 @@ def _fix(
         at, c, f = on_time[0]
         used.add(at)
         if (unfinished := unfinished_part_b(f)) is not None:
-            return Outcome(HELD_PART_B, q, t, question, zero, detail=f"fix {f.name}, sent {short(c.when)}: {unfinished}")
-        return Outcome(FIX_ACCEPTED, q, t, question, question.points, FIX_THANKS, f"{f.name}, sent {short(c.when)}")
+            return Outcome(HELD_PART_B, q, t, question, missing_zero, detail=f"fix {f.name}, sent {day_time(c.when)}: {unfinished}")
+        return Outcome(FIX_ACCEPTED, q, t, question, question.points, FIX_THANKS, f"{f.name}, sent {day_time(c.when)}")
     if good:
         _at, c, f = good[0]
-        return Outcome(FIX_LATE, q, t, question, zero, detail=f"{f.name}, sent {short(c.when)}; reply-by was {day(deadline)}")
+        return Outcome(FIX_LATE, q, t, question, missing_zero, detail=f"{f.name}, sent {day_time(c.when)}; reply-by was {day(deadline)}")
     wrong = [c for _n, c in replies if all(wrong_file(f) is not None for f in c.files)]
     if wrong:
         last = wrong[-1]
         names = ", ".join(f.name for f in last.files)
-        return Outcome(FIX_BAD, q, t, question, zero, detail=f"{names}, sent {short(last.when)}: still not a notebook")
+        return Outcome(FIX_BAD, q, t, question, missing_zero, detail=f"{names}, sent {day_time(last.when)}: still not a notebook")
     if now <= deadline:
-        return Outcome(AWAITING_FIX, q, t, question, zero, detail=f"reply by {day(deadline)}")
-    if zero is not None:
+        return Outcome(AWAITING_FIX, q, t, question, missing_zero, detail=f"reply by {day(deadline)}")
+    if missing_zero is not None:
         return Outcome(ZERO_WITH_COMMENT, q, t, question, 0, detail="commented earlier")
     if now <= deadline + CLOSED_SHOWN:
         return Outcome(WINDOW_CLOSED, q, t, question, detail=f"no reply by {day(deadline)}; the zero stands")
     return None
 
 
-def short(moment: datetime) -> str:
-    local = moment.astimezone(EASTERN)
-    return f"{local:%a %b} {local.day} {local.hour % 12 or 12}:{local:%M %p}"
-
-
-def day(moment: datetime) -> str:
-    local = moment.astimezone(EASTERN)
-    return f"{local:%a %b} {local.day}"
 
 
 # --- wrong files ---
@@ -442,17 +437,13 @@ def render_markdown(check: UploadCheck, applied: bool) -> str:
 
 
 def report_name(now: datetime, partial: bool) -> str:
-    local = now.astimezone(EASTERN)
-    name = f"{local:%Y-%m-%d-%H%M}"
-    return f"{name}-partial.md" if partial else f"{name}.md"
+    return report_file(f"{now.astimezone(EASTERN):%Y-%m-%d-%H%M}", partial)
 
 
-def render_json(check: UploadCheck, applied: bool, report: str | None, local: Path | None, partial: bool) -> str:
+def render_json(check: UploadCheck, applied: bool, saved: SavedReport | None = None, partial: bool = False) -> str:
     labels = course_labels(check.courses)
     return json.dumps({
-        "report": report,
-        "local": str(local) if local else None,
-        "partial": partial,
+        **report_fields(saved, partial),
         "applied": applied,
         "now": check.now.isoformat(),
         "courses": [labels[c.id] for c in check.courses],
@@ -465,3 +456,33 @@ def render_json(check: UploadCheck, applied: bool, report: str | None, local: Pa
         "not_checked": [{"course": labels[c.id], "error": error} for c, error in check.failed],
         "markdown": render_markdown(check, applied),
     }, indent=2)
+
+
+# --- the change log ---
+
+
+def change_log_lines(check: UploadCheck, course: Course) -> list[str]:
+    """One change-log line per quiz in the Course that an applied run changed,
+    counting only what reached Canvas, e.g. ``- Week 2 Homework Quiz (quiz 6122825):
+    3 points, 1 zero for a wrong file (commented)``."""
+    lines = []
+    for run in (r for r in check.quizzes if r.course.id == course.id):
+        done = [o for o in check.outcomes if o.quiz is run and (o.score is not None or o.comment)
+                and not any(o is u for u in check.unwritten)]
+        if not done:
+            continue
+        points = sum(1 for o in done if o.kind != FIX_ACCEPTED and o.score)
+        wrong = [o for o in done if o.score == 0 and o.kind != ZERO_NO_FILE]
+        commented = sum(1 for o in wrong if o.comment and not any(o is u for u in check.uncommented))
+        parts = [plural(points, "point")] if points else []
+        if wrong:
+            said = "commented" if commented == len(wrong) else f"{commented} commented"
+            parts.append(f"{plural(len(wrong), 'zero')} for a wrong file ({said})")
+        no_file = sum(1 for o in done if o.kind == ZERO_NO_FILE)
+        if no_file:
+            parts.append(f"{plural(no_file, 'zero')} for no file")
+        fixed = sum(1 for o in done if o.kind == FIX_ACCEPTED)
+        if fixed:
+            parts.append(f"{plural(fixed, 'fix', 'fixes')} accepted (point given, thanked)")
+        lines.append(f"- {run.title} (quiz {run.quiz_id}): {', '.join(parts)}")
+    return lines

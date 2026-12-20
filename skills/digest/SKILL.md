@@ -26,8 +26,21 @@ Turn what came in since the last Digest into one short triage Brad can act on. T
 
 3. **Draft replies.** For each "Needs Brad" item, draft a reply in his voice (the brads-voice skill). For each "The TA can take it" item, write a one-line suggested answer. Done when every item in those two groups has one.
 
-4. **Write the triage** as the report's file name with `-triage` before `.md` (e.g. `2027-01-13-triage.md`, or `2027-01-13-partial-triage.md`): the three groups in that order, each item with its id, who, the Course, one line on what it is, its link, and its draft or suggested answer. Write it beside `local` when there is one, otherwise in a scratch folder, then save it beside the report with `canvas desk save <file> --kind digest`. Then show Brad the counts per group and the "Needs Brad" list with links. Done when `canvas desk save` has printed the Canvas path and Brad has the summary.
+4. **Write the triage** as the report's file name with `-triage` before `.md` (e.g. `2027-01-13-triage.md`, or `2027-01-13-partial-triage.md`): the three groups in that order, each item with its id, who, the Course, one line on what it is, its link, and its draft or suggested answer. End it with a **Follow-ups** list of ready-made requests, one per line, such as `canvas digest clear 48213` (from the item's `entry_id`) for "Still unanswered" items another student already answered. Write it beside `local` when there is one, otherwise in a scratch folder, then save it beside the report with `canvas desk save <file> --kind digest`. Then show Brad the counts per group and the "Needs Brad" list with links. Done when `canvas desk save` has printed the Canvas path and Brad has the summary.
 
 5. **Clear on request.** When Brad says to clear an item ("clear U3"), find its `entry_id` in the JSON and run `canvas digest clear <entry_id>`. Only "Still unanswered" items can be cleared.
 
 6. **Stop.** Nothing is posted. The only writes are the report and the triage, in Brad's own files.
+
+## Scheduled run
+
+A Scheduled run is this Digest started by the cloud schedule rather than by Brad (`GLOSSARY.md`). It counts as a full run, so the Memory file moves forward.
+
+- **No one is there to answer.** Follow every step through to saving. Where a step would ask Brad, write the question at the top of the triage instead.
+- **Save and stop.** Save the report and the triage with `canvas desk save` (step 4), then stop. Never post, comment, clear, mark read, push to the repo or open a branch.
+- **Always save something.** With nothing new, the triage says "Nothing new" so a missing report means the run didn't happen.
+- **On failure**, save a note named like `2027-01-13-0530-failed.md` (Eastern date and time) with `canvas desk save <file> --kind digest`, saying which command failed and its error. When Canvas itself can't be reached or rejects the sign-in, the note can't be saved; the run history is the record.
+
+## Following up
+
+When Brad follows up on a Scheduled run, in its cloud session or locally ("clear U3", "post the reply to I2"), treat each one as a new request. Run `canvas digest --json --since <the saved report's date>` to see whether the item changed since the report (a reply already came in, the post was edited), tell Brad what changed, show him exactly what will happen (the ids to clear, the full text of a reply), and act only on his yes. A partial run like this leaves the Memory file alone.

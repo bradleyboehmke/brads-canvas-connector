@@ -129,3 +129,7 @@ _Avoid_: Task, reminder, note
 **Memory file**:
 The Digest's small private record (`course-desk/digest-state.json` in Brad's personal Canvas files): when the last full run happened, each Course's student list, and the Open Forum posts Brad cleared. Never in a Course's Files.
 _Avoid_: State file, cache
+
+**Scheduled run**:
+A Digest, Week ahead or Upload check preview started by the cloud schedule rather than by Brad. It saves the report and its triage to `course-desk/` and never writes to a Course on its own; any write (clearing an Open Forum post, applying the Upload check) waits for Brad to ask in a follow-up.
+_Avoid_: Routine, cron job, automation

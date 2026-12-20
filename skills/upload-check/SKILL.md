@@ -26,3 +26,17 @@ Score the notebook upload questions on the homework quizzes that are past due. T
 4. **Check what was written.** Read the printed summary: any "Write failed" line goes to Brad with the student and quiz. Confirm the counts match the preview. If no change log was written because `CANVAS_DATA_DIR` isn't set, tell Brad.
 
 5. **Stop.** Held cases, late fixes and fixes that are still the wrong file stay listed in each later report until Brad scores them. Run `/upload-check` again after a few days to pick up replies inside the Fix window and late quiz submissions.
+
+## Scheduled run
+
+A Scheduled run is this Upload check's preview started by the cloud schedule rather than by Brad (`GLOSSARY.md`). It never applies.
+
+- **No one is there to answer.** Do step 1, then write step 2's plan to a file instead of showing it: name it as the report's file name with `-plan` before `.md` (e.g. `2027-01-25-0615-plan.md`), with every comment in full, and save it with `canvas desk save <file> --kind upload-check`. Where a step would ask Brad, write the question at the top of the plan.
+- **Save and stop.** Never run `--apply`, post a comment, push to the repo or open a branch.
+- **Always save something.** With no quiz past due or nothing to write, the plan says so, so a missing report means the run didn't happen.
+- **End the plan with Follow-ups:** the exact command that would apply it, one per line (`canvas upload-check --quiz 6122825 --apply`, or `canvas upload-check --apply` for all), and a reminder to settle held cases in SpeedGrader.
+- **On failure**, save a note named like `2027-01-25-0615-failed.md` (Eastern date and time) with `canvas desk save <file> --kind upload-check`, saying which command failed and its error. When Canvas itself can't be reached or rejects the sign-in, the note can't be saved; the run history is the record.
+
+## Following up
+
+When Brad says to apply a Scheduled run's plan, in its cloud session or locally, don't replay the saved plan. `--apply` checks Canvas again when it runs, so first run the preview again (step 1), tell Brad what changed since the saved report ("2 new since this morning: ..."), show any comment that wasn't in the saved plan in full, and apply only on his yes (step 3).
